@@ -88,7 +88,7 @@ resolve_versions() {
         echo "protoc=$(curl -fsSL https://api.github.com/repos/protocolbuffers/protobuf/releases/latest 2>/dev/null |
             sed -n 's/.*"tag_name": *"v\([0-9.]*\)".*/\1/p')"
         echo "ndk=$(printf '%s\n' "$list" | grep -oE '^\s*ndk/[0-9.]+\s' | sed 's#.*/##; s/\s*$//' | sort -V | tail -1)"
-        echo "compileSdk=$(printf '%s\n' "$list" | grep -oE '^\s*platforms/android-[0-9]+' | sed 's/.*-//' | sort -n | tail -1)"
+        echo "compileSdk=$(printf '%s\n' "$list" | grep -oE '^\s*platforms/android-[0-9]+(\.[0-9]+)?\s' | sed 's/.*-//; s/\s*$//; s/\..*//' | sort -n | tail -1)"
         for coord in $(grep -oE "lib\('[^']+'\)" "$DIR/app/build.gradle" | sed "s/lib('\(.*\)')/\1/"); do
             echo "${coord/:/\/}=$(maven_latest "$coord")"
         done
@@ -173,7 +173,7 @@ retry_with_good_versions() {
     fi
     echo "== Build failed with the new versions; retrying with the last working ones ==" >&2
     cp "$VERSIONS_GOOD" "$VERSIONS"
-    UNICHAT_RETRY=1 exec "$0" "${ARGS[@]}"
+    UNICHAT_RETRY=1 exec bash "$DIR/${0##*/}" "${ARGS[@]}"
 }
 trap retry_with_good_versions EXIT
 
