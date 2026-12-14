@@ -43,10 +43,36 @@ object AudioPlayer {
     @Volatile var sessionChatId: String = ""
         private set
 
-    var onStateChanged: (() -> Unit)? = null
     var onServiceStateChanged: (() -> Unit)? = null
     var onCompleted: ((String, String, String) -> Unit)? = null
     var onPlayStarted: ((String, String, String) -> Unit)? = null
+    var onSessionEnded: (() -> Unit)? = null
+
+    private val listeners = LinkedHashSet<() -> Unit>()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tick = Runnable { notifyListeners() }
+
+    fun addListener(l: () -> Unit) {
+        listeners.add(l)
+        scheduleTick()
+    }
+
+    fun removeListener(l: () -> Unit) {
+        listeners.remove(l)
+        scheduleTick()
+    }
+
+    private fun scheduleTick() {
+        main.removeCallbacks(tick)
+        if (isPlaying && listeners.isNotEmpty()) main.postDelayed(tick, 250)
+    }
+
+    val speedLabel: String
+        get() = when (speed) {
+            1.5f -> "1.5×"
+            2f -> "2×"
+            else -> "1×"
+        }
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -170,6 +196,8 @@ object AudioPlayer {
         if (ms == 0 && player != null && !isPlaying && !proximitySessionEnded) {
             proximitySessionEnded = true
             notifyState()
+        } else {
+            notifyListeners()
         }
     }
 
@@ -212,13 +240,22 @@ object AudioPlayer {
     private var ownsAudioMode = false
 
     fun endSession() {
+        if (closeSession()) notifyState()
+    }
+
+    private fun closeSession(): Boolean {
         val wasActive = sessionActive
         sessionActive = false
         sessionChatId = ""
         earpiece = false
         releaseAudioMode()
         abandonFocus()
-        if (wasActive) refreshServiceState()
+        if (wasActive) {
+            try { onSessionEnded?.invoke() } catch (e: Exception) {
+                android.util.Log.e("AudioPlayer", "onSessionEnded listener threw", e)
+            }
+        }
+        return wasActive
     }
 
     val volumeStream: Int
@@ -300,7 +337,7 @@ object AudioPlayer {
         currentPath = null
         currentChatId = ""
         currentMsgId = ""
-        if (endSession) endSession()
+        if (endSession) closeSession()
     }
 
     private fun applyRoute(commMode: Boolean) {
@@ -343,10 +380,17 @@ object AudioPlayer {
         }
     }
 
-    private fun notifyState() {
-        try { onStateChanged?.invoke() } catch (e: Exception) {
-            android.util.Log.e("AudioPlayer", "onStateChanged listener threw", e)
+    private fun notifyListeners() {
+        for (l in listeners.toList()) {
+            try { l() } catch (e: Exception) {
+                android.util.Log.e("AudioPlayer", "listener threw", e)
+            }
         }
+        scheduleTick()
+    }
+
+    private fun notifyState() {
+        notifyListeners()
         try { onServiceStateChanged?.invoke() } catch (e: Exception) {
             android.util.Log.e("AudioPlayer", "onServiceStateChanged listener threw", e)
         }

@@ -139,6 +139,7 @@ object Bridge : EventListener {
         if (connId >= 0) {
             AudioPlayer.onCompleted = { _, chatId, msgId -> chainNextVoice(chatId, msgId) }
             AudioPlayer.onPlayStarted = { _, chatId, msgId -> markVoicePlayed(chatId, msgId) }
+            AudioPlayer.onSessionEnded = { disarmAutoPlay() }
             executor.execute { cleanStaleCache(appContext) }
             if (!Prefs.waGifsTyped(appContext)) executor.execute { typeWaGifs(appContext) }
         }
@@ -177,7 +178,7 @@ object Bridge : EventListener {
             }
             val (path, status) = db.fileState(next.chatId, next.id)
             if (status >= 2 && path.isNotEmpty()) {
-                main.post { AudioPlayer.play(path, chatId, next.id) }
+                playChained(path, chatId, next.id)
             } else {
                 autoPlayKey = next.chatId + "/" + next.id
                 main.postDelayed(autoPlayTimeout, 15_000)
@@ -198,6 +199,15 @@ object Bridge : EventListener {
             proto(chatId).markVoicePlayed(msg)
             notifyChat(chatId)
         }
+    }
+
+    fun playPauseVoice(msg: MessageRow) {
+        disarmAutoPlay()
+        AudioPlayer.playPause(msg.filePath, msg.chatId, msg.id)
+    }
+
+    private fun playChained(path: String, chatId: String, msgId: String) = main.post {
+        if (AudioPlayer.sessionActive) AudioPlayer.play(path, chatId, msgId)
     }
 
     fun skipToNextVoice() {
@@ -2124,7 +2134,7 @@ object Bridge : EventListener {
         if (autoPlayKey in keys) {
             main.post { disarmAutoPlay() }
             if (status == 2 && filePath.isNotEmpty()) {
-                main.post { AudioPlayer.play(filePath, playChatId, msgId) }
+                playChained(filePath, playChatId, msgId)
             } else {
                 endChain()
             }

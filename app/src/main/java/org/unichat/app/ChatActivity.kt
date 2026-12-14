@@ -190,15 +190,9 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         return out
     }
 
-    private var audioHook: (() -> Unit)? = null
-
-    private val audioTicker = object : Runnable {
-        override fun run() {
-            if (AudioPlayer.currentPath != null) {
-                adapter.refreshAudioRows(messageList)
-                main.postDelayed(this, 250)
-            }
-        }
+    private val audioListener: () -> Unit = {
+        volumeControlStream = AudioPlayer.volumeStream
+        adapter.refreshAudioRows(messageList)
     }
 
     private val openImage = registerForActivityResult(
@@ -212,6 +206,8 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         chatId = intent.getStringExtra("chatId") ?: run { finish(); return }
+        pendingJumpId = intent.getStringExtra("jumpTo")
+        intent.removeExtra("jumpTo")
         onBack {
             when {
                 !::adapter.isInitialized -> return@onBack false
@@ -414,16 +410,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         Bridge.addListener(this)
         Bridge.openChat(chatId, owner = this)
         reportedVisible = emptyList()
-        val hook = {
-            runOnUiThread {
-                volumeControlStream = AudioPlayer.volumeStream
-                adapter.refreshAudioRows(messageList)
-                main.removeCallbacks(audioTicker)
-                if (AudioPlayer.currentPath != null) main.post(audioTicker)
-            }
-        }
-        audioHook = hook
-        AudioPlayer.onStateChanged = hook
+        AudioPlayer.addListener(audioListener)
         restoredScroll = false
         restorePendingRecording()
         if (!isGroup) main.post(presenceTicker)
@@ -431,7 +418,6 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         if (searchActive) Bridge.markChatRead(chatId) else reload(markRead = true)
         adapter.refreshAudioRows(messageList)
         adapter.setGifsActive(messageList, true)
-        if (AudioPlayer.currentPath != null) main.post(audioTicker)
     }
 
     override fun onDestroy() {
@@ -455,11 +441,9 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         scrollStates[chatId] = if (atBottomNow) null else lm.onSaveInstanceState()
         saveScrollAnchor(atBottomNow)
         saveDraft()
-        if (AudioPlayer.onStateChanged === audioHook) AudioPlayer.onStateChanged = null
-        audioHook = null
+        AudioPlayer.removeListener(audioListener)
         captureRecordingAsPending()
         releaseRecordWakeLock()
-        main.removeCallbacks(audioTicker)
         adapter.setGifsActive(messageList, false)
         main.removeCallbacks(searchDebounce)
         main.removeCallbacks(searchRefresh)
@@ -2198,7 +2182,13 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getStringExtra("chatId") == chatId) return
+        if (intent.getStringExtra("chatId") == chatId) {
+            intent.getStringExtra("jumpTo")?.let {
+                pendingJumpId = it
+                if (::adapter.isInitialized) consumePendingJump()
+            }
+            return
+        }
         setIntent(intent)
         recreate()
     }

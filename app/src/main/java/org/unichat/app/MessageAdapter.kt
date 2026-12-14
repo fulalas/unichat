@@ -206,7 +206,7 @@ class MessageAdapter(
                     }
                 )
         }
-        val speedLabel = speedLabel(AudioPlayer.speed)
+        val speedLabel = AudioPlayer.speedLabel
         if (holder.audioSpeed.text != speedLabel) holder.audioSpeed.text = speedLabel
         val duration = if (current) fmtSecs(AudioPlayer.positionMs) else msg.text
         if (holder.audioDuration.text != duration) holder.audioDuration.text = duration
@@ -337,12 +337,6 @@ class MessageAdapter(
     }
 
     private fun fmtSecs(ms: Int): String = TimeFormat.mmss(ms / 1000)
-
-    private fun speedLabel(speed: Float): String = when (speed) {
-        1.5f -> "1.5×"
-        2f -> "2×"
-        else -> "1×"
-    }
 
     class Holder(view: View) : RecyclerView.ViewHolder(view) {
         val dateHeader: TextView = view.findViewById(R.id.dateHeader)
@@ -596,7 +590,7 @@ class MessageAdapter(
             val m = tappedRow(failedOpensMenu = !playableWhileFailed(holder))
                 ?: return@setOnClickListener
             if (Bridge.fileOnDisk(m)) {
-                AudioPlayer.playPause(m.filePath, m.chatId, m.id)
+                Bridge.playPauseVoice(m)
             } else {
                 onNeedDownload(m, true)
                 applyAudioState(holder, m)

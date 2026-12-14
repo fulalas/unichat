@@ -820,14 +820,15 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 43) {
         }
 
     fun audioMessage(chatId: String, msgId: String): MessageRow? = queryFirst(
-        "SELECT id, sender_id, from_me, msg_type, played FROM messages " +
+        "SELECT id, sender_id, from_me, msg_type, played, sender_name FROM messages " +
             "WHERE chat_id=? AND id=?",
         arrayOf(chatId, msgId)
     ) {
         MessageRow(
             id = it.getString(0), chatId = chatId, senderId = it.getString(1),
             text = "", fromMe = it.getInt(2) != 0, timeSent = 0, isRead = false,
-            msgType = it.getString(3), played = it.getInt(4) != 0
+            msgType = it.getString(3), played = it.getInt(4) != 0,
+            senderName = it.getString(5),
         )
     }
 

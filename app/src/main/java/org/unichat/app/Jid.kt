@@ -24,7 +24,10 @@ fun chatLabel(id: String, name: String): String =
     if (name == id && id.contains("@")) phoneLabel(id) else name
 
 fun senderLabel(names: Map<String, String>, senderId: String, senderName: String): String =
-    names[senderId]?.takeIf { it.isNotEmpty() } ?: senderName.ifEmpty { phoneLabel(senderId) }
+    senderLabel(names[senderId], senderId, senderName)
+
+fun senderLabel(name: String?, senderId: String, senderName: String): String =
+    name?.takeIf { it.isNotEmpty() } ?: senderName.ifEmpty { phoneLabel(senderId) }
 
 private val MENTION = Regex("(?<![A-Za-z0-9])@(\\d{7,})")
 
