@@ -751,6 +751,33 @@ private const val UNREAD_REACTION_PAGE = 100
             else -> null
         }
 
+    private fun fetchReactionTimes(
+        chatId: String, msgId: String, fresh: List<Pair<String, String>>,
+    ) = io.execute {
+        val id = msgId.toLongOrNull() ?: return@execute
+        var changed = false
+        for ((emoji, senders) in fresh.groupBy({ it.second }, { it.first })) {
+            val answer = request(
+                JSONObject().put("@type", "getMessageAddedReactions")
+                    .put("chat_id", chatIdOf(chatId)).put("message_id", id)
+                    .put("reaction_type", JSONObject().put("@type", "reactionTypeEmoji").put("emoji", emoji))
+                    .put("offset", "").put("limit", 100)
+            ) ?: continue
+            val arr = answer.optJSONArray("reactions") ?: continue
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONObject(i) ?: continue
+                val sender = senderIdOf(r.optJSONObject("sender_id"))
+                val date = r.optLong("date")
+                if (sender in senders && date > 0 &&
+                    Bridge.db.setReactionTime(chatId, msgId, sender, emoji, date)
+                ) {
+                    changed = true
+                }
+            }
+        }
+        if (changed) Bridge.notifyChatsChanged()
+    }
+
     private fun fetchUnreadReactions(chatId: String) = io.execute {
         val answer = request(
             JSONObject().put("@type", "searchChatMessages")
@@ -806,9 +833,24 @@ private const val UNREAD_REACTION_PAGE = 100
             if (rest > 0) wanted["$ANON_REACTOR_PREFIX$emoji"] = if (rest > 1) "$emoji$rest" else emoji
         }
         wanted.putAll(named)
-        if (Bridge.db.reactionsOf(chatId, msgId).toMap() == wanted) return false
+        val old = Bridge.db.reactionStamps(chatId, msgId)
+        if (old.mapValues { it.value.first } == wanted) return false
+        val now = System.currentTimeMillis() / 1000
+        val fresh = ArrayList<Pair<String, String>>()
         Bridge.db.clearReactions(chatId, msgId)
-        for ((sender, label) in wanted) Bridge.db.upsertReaction(chatId, msgId, sender, label)
+        for ((sender, label) in wanted) {
+            val prev = old[sender]
+            val at = when {
+                prev?.first == label -> prev.second
+                preview -> now
+                else -> 0L
+            }
+            if (preview && prev?.first != label && !sender.startsWith(ANON_REACTOR_PREFIX)) {
+                fresh.add(sender to label)
+            }
+            Bridge.db.upsertReaction(chatId, msgId, sender, label, at)
+        }
+        if (fresh.isNotEmpty()) fetchReactionTimes(chatId, msgId, fresh)
         if (preview) Bridge.notifyChatsChanged()
         return true
     }

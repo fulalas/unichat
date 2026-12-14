@@ -2399,12 +2399,14 @@ object Bridge : EventListener {
         notifyChat(chatId)
     }
 
-    override fun onReaction(chatId: String, msgId: String, senderId: String, emoji: String) {
+    override fun onReaction(
+        chatId: String, msgId: String, senderId: String, emoji: String, reactedAt: Long,
+    ) {
         if (wiping) return
         if (emoji.isEmpty()) {
             db.deleteReaction(chatId, msgId, senderId)
         } else {
-            db.upsertReaction(chatId, msgId, senderId, emoji)
+            db.upsertReaction(chatId, msgId, senderId, emoji, reactedAt)
         }
         notifyChatRow(chatId, msgId)
     }

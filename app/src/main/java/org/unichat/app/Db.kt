@@ -141,7 +141,7 @@ fun reactionPreview(
     else ctx.getString(R.string.reacted_to, who, shown, quoted)
 }
 
-class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 43) {
+class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
 
     private val ctx: Context = context.applicationContext
 
@@ -165,7 +165,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 43) {
         private const val CREATE_REACTIONS =
             "CREATE TABLE reactions(" +
                 "chat_id TEXT NOT NULL, msg_id TEXT NOT NULL, sender_id TEXT NOT NULL," +
-                "emoji TEXT NOT NULL," +
+                "emoji TEXT NOT NULL, reacted_at INTEGER NOT NULL DEFAULT 0," +
                 "PRIMARY KEY(chat_id, msg_id, sender_id))"
 
         private const val CREATE_UNREAD_INDEX =
@@ -453,6 +453,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 43) {
         }
         if (oldVersion < 43) {
             db.execSQL(CREATE_LEFT_CHATS)
+        }
+        if (oldVersion < 44) {
+            db.addColumnIfMissing("reactions", "reacted_at", "INTEGER NOT NULL DEFAULT 0")
         }
     }
 
@@ -748,12 +751,35 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 43) {
     fun mutedFlags(): Map<String, Boolean> =
         queryList("SELECT id, muted FROM chats", null) { it.getString(0) to (it.getInt(1) != 0) }.toMap()
 
-    fun upsertReaction(chatId: String, msgId: String, senderId: String, emoji: String) {
+    fun upsertReaction(
+        chatId: String, msgId: String, senderId: String, emoji: String, reactedAt: Long,
+    ) {
         writableDatabase.execSQL(
-            "INSERT OR REPLACE INTO reactions(chat_id, msg_id, sender_id, emoji) VALUES(?,?,?,?)",
-            arrayOf(chatId, msgId, senderId, emoji)
+            "INSERT OR REPLACE INTO reactions(chat_id, msg_id, sender_id, emoji, reacted_at) " +
+                "VALUES(?,?,?,?,?)",
+            arrayOf<Any>(chatId, msgId, senderId, emoji, reactedAt)
         )
     }
+
+    fun setReactionTime(
+        chatId: String, msgId: String, senderId: String, emoji: String, reactedAt: Long,
+    ): Boolean = writableDatabase.compileStatement(
+        "UPDATE reactions SET reacted_at=? " +
+            "WHERE chat_id=? AND msg_id=? AND sender_id=? AND emoji=? AND reacted_at!=?"
+    ).use {
+        it.bindLong(1, reactedAt)
+        it.bindString(2, chatId)
+        it.bindString(3, msgId)
+        it.bindString(4, senderId)
+        it.bindString(5, emoji)
+        it.bindLong(6, reactedAt)
+        it.executeUpdateDelete() > 0
+    }
+
+    fun reactionStamps(chatId: String, msgId: String): Map<String, Pair<String, Long>> = queryList(
+        "SELECT sender_id, emoji, reacted_at FROM reactions WHERE chat_id=? AND msg_id=?",
+        arrayOf(chatId, msgId)
+    ) { it.getString(0) to (it.getString(1) to it.getLong(2)) }.toMap()
 
     fun reactionsOf(chatId: String, msgId: String): List<Pair<String, String>> = queryList(
         "SELECT sender_id, emoji FROM reactions WHERE chat_id=? AND msg_id=? " +
@@ -1136,14 +1162,19 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 43) {
                 "COALESCE(lm.send_pending,0) AS last_pending," +
                 "c.muted," +
                 "EXISTS(SELECT 1 FROM revoked_messages v WHERE v.chat_id=lm.chat_id AND v.id=lm.id) AS last_deleted," +
-                "lr.sender_id AS last_reactor " +
+                "lr.sender_id AS last_reactor," +
+                "COALESCE(rm.msg_type,'') AS reacted_type," +
+                "COALESCE(rm.text,'') AS reacted_text " +
                 "FROM chats c LEFT JOIN contacts ct ON ct.id=c.id " +
                 "LEFT JOIN messages lm ON lm.rowid=(" +
                 "SELECT rowid FROM messages WHERE chat_id=c.id " +
                 "ORDER BY time_sent DESC, rowid DESC LIMIT 1) " +
                 "LEFT JOIN reactions lr ON lr.rowid=(" +
-                "SELECT rowid FROM reactions WHERE chat_id=c.id AND msg_id=lm.id " +
-                "ORDER BY rowid DESC LIMIT 1) " +
+                "SELECT r.rowid FROM reactions r WHERE r.chat_id=c.id AND (r.msg_id=lm.id OR " +
+                "(r.reacted_at>lm.time_sent AND EXISTS(" +
+                "SELECT 1 FROM messages WHERE chat_id=c.id AND id=r.msg_id))) " +
+                "ORDER BY r.reacted_at DESC, r.rowid DESC LIMIT 1) " +
+                "LEFT JOIN messages rm ON rm.chat_id=c.id AND rm.id=lr.msg_id " +
                 "WHERE c.archived=0 AND c.id!='status@broadcast' " +
                 "ORDER BY c.last_time DESC",
             null
@@ -1157,7 +1188,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 43) {
                         it.getString(0), chatLabel(it.getString(0), it.getString(1)),
                         isGroup, it.getString(14), names,
                     ),
-                    it.getString(2), it.getString(3),
+                    it.getString(15), it.getString(16),
                 ) ?: previewLabel(
                     ctx, it.getString(2), it.getString(3), emoji = true,
                     detail = if (it.getString(2) == "audio") it.getString(3) else "",

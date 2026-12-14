@@ -46,7 +46,7 @@ type EventListener interface {
 	OnContactsSynced()
 	OnMessage(chatId string, msgId string, senderId string, text string, fromMe bool, timeSent int64, isRead bool, msgType string, fileId string, fileSize int64, latitude float64, longitude float64, isHistory bool, isEdited bool, quotedId string, quotedText string, quotedType string, senderName string, isForwarded bool)
 	OnMessageDeleted(chatId string, msgId string)
-	OnReaction(chatId string, msgId string, senderId string, emoji string)
+	OnReaction(chatId string, msgId string, senderId string, emoji string, reactedAt int64)
 	OnFileDownloaded(chatId string, msgId string, filePath string, status int)
 	OnDownloadProgress(chatId string, msgId string, done int64, total int64)
 	OnThumbnail(chatId string, msgId string, data []byte)
@@ -875,7 +875,7 @@ func SendReaction(connId int, chatId string, msgId string, msgSenderId string, m
 		c.log(LogWarning, fmt.Sprintf("send reaction error %v", err))
 		return false
 	}
-	c.listener.OnReaction(chatId, msgId, strFromJid(self), emoji)
+	c.listener.OnReaction(chatId, msgId, strFromJid(self), emoji, time.Now().Unix())
 	return true
 }
 
@@ -2842,7 +2842,7 @@ func handleHistorySync(c *conn, historySync *events.HistorySync) {
 				}
 				c.listener.OnReaction(
 					getChatId(client, &p.info.Chat, &p.info.Sender),
-					p.info.ID, sender, reaction.GetText())
+					p.info.ID, sender, reaction.GetText(), reaction.GetSenderTimestampMS()/1000)
 			}
 			hasMessages = true
 			if t := p.info.Timestamp.Unix(); t > lastMessageTime {
@@ -2927,7 +2927,7 @@ func handleMessageFull(c *conn, messageInfo types.MessageInfo, msg *waE2E.Messag
 		if key := r.GetKey(); key != nil && key.GetID() != "" {
 			chatId := getChatId(c.getClient(), &messageInfo.Chat, &messageInfo.Sender)
 			senderId := reactionUserId(c, messageInfo.Sender)
-			c.listener.OnReaction(chatId, key.GetID(), senderId, r.GetText())
+			c.listener.OnReaction(chatId, key.GetID(), senderId, r.GetText(), messageInfo.Timestamp.Unix())
 		}
 		return
 	}

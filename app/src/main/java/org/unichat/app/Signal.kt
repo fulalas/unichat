@@ -394,11 +394,13 @@ object Signal : EventListener {
         Bridge.notifyChatsChanged()
     }
 
-    override fun onReaction(chatId: String, msgId: String, senderId: String, emoji: String) {
+    override fun onReaction(
+        chatId: String, msgId: String, senderId: String, emoji: String, reactedAt: Long,
+    ) {
         if (emoji.isEmpty()) {
             Bridge.db.deleteReaction(chatId, msgId, senderId)
         } else {
-            Bridge.db.upsertReaction(chatId, msgId, senderId, emoji)
+            Bridge.db.upsertReaction(chatId, msgId, senderId, emoji, reactedAt)
         }
         Bridge.notifyChat(chatId)
         Bridge.notifyChatsChanged()

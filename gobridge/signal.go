@@ -765,7 +765,7 @@ func (c *sgConn) handleChatEvent(evt *events.ChatEvent) {
 				emoji = ""
 			}
 			c.listener.OnReaction(
-				chatID, fmt.Sprintf("%d", r.GetTargetSentTimestamp()), senderID, emoji,
+				chatID, fmt.Sprintf("%d", r.GetTargetSentTimestamp()), senderID, emoji, timeSent,
 			)
 			return
 		}
@@ -1393,7 +1393,7 @@ func SignalReact(chatId string, msgId string, senderId string, emoji string) {
 		c.log(LogError, "react failed: "+err.Error())
 		return
 	}
-	c.listener.OnReaction(chatId, msgId, SignalSelfID(), emoji)
+	c.listener.OnReaction(chatId, msgId, SignalSelfID(), emoji, time.Now().Unix())
 }
 
 func SignalDelete(chatId string, msgId string) {
