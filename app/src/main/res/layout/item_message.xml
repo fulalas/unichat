@@ -49,17 +49,6 @@
             android:visibility="gone" />
 
         <TextView
-            android:id="@+id/forwardedLabel"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="2dp"
-            android:text="@string/forwarded"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp"
-            android:textStyle="italic"
-            android:visibility="gone" />
-
-        <TextView
             android:id="@+id/quotePreview"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

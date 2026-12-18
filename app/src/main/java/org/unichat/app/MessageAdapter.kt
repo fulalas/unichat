@@ -350,7 +350,6 @@ class MessageAdapter(
         val gif = GifSlot(gifView)
         val imageTime: TextView = view.findViewById(R.id.imageTime)
         val imageSpinner: android.widget.ProgressBar = view.findViewById(R.id.imageSpinner)
-        val forwardedLabel: TextView = view.findViewById(R.id.forwardedLabel)
         val quotePreview: TextView = view.findViewById(R.id.quotePreview)
         val audioRow: LinearLayout = view.findViewById(R.id.audioRow)
         val audioMeta: LinearLayout = view.findViewById(R.id.audioMeta)
@@ -772,7 +771,7 @@ class MessageAdapter(
         val sticker = msg.msgType == "sticker"
         val overlayTime = (msg.msgType == "image" || msg.msgType == "gif") && msg.text.isEmpty()
         val bareSticker = sticker && msg.text.isEmpty() &&
-            msg.quotedId.isEmpty() && msg.quotedText.isEmpty() && !msg.forwarded &&
+            msg.quotedId.isEmpty() && msg.quotedText.isEmpty() &&
             !(isGroup && !msg.fromMe)
         holder.time.visibility = if (overlayTime) View.GONE else View.VISIBLE
         holder.imageTime.visibility = if (overlayTime) View.VISIBLE else View.GONE
@@ -831,8 +830,6 @@ class MessageAdapter(
         holder.bubble.setPadding(padH, padV, padH, padV)
         val capPad = if (msg.msgType in FRAMED_TYPES) (6 * density).toInt() else 0
         holder.text.setPadding(capPad, if (capPad > 0) (2 * density).toInt() else 0, capPad, 0)
-
-        holder.forwardedLabel.visibility = if (msg.forwarded) View.VISIBLE else View.GONE
 
         if (msg.reactions.isEmpty()) {
             holder.reactionPill.visibility = View.GONE
