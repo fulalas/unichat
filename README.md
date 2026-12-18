@@ -142,6 +142,13 @@ Android), then:
 cp telegram.properties.template telegram.properties   # then fill it in
 ```
 
+## License
+
+UniChat is licensed under the [GNU AGPL v3.0 or later](LICENSE), because it
+includes signalmeow and libsignal, which are AGPL. Other bundled libraries:
+whatsmeow (MPL-2.0), TDLib (Boost 1.0), OpenSSL (Apache-2.0), AndroidX,
+Media3 and ZXing (Apache-2.0).
+
 ## Donate
 
 Please consider donating to the UniChat project:
