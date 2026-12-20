@@ -320,6 +320,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             onContactClick = { msg -> addContact(msg) },
             onContactMessage = { msg -> messageContact(msg) },
             onMessageActions = { msg -> showMessageActions(msg) },
+            onCallLogClick = { msg -> if (Calls.canCall(chatId)) startCall() else showMessageActions(msg) },
             onReactionsClick = { msg -> showReactionList(msg) },
             onQuoteClick = { msg -> onQuoteTapped(msg) },
             onRetrySend = { msg -> retrySend(msg) },

@@ -2939,12 +2939,8 @@ object Bridge : EventListener {
         if (connId >= 0) Wmbridge.callSetMuted(connId, callId, muted)
     }
 
-    fun callWriteAudio(callId: String, pcm: ByteArray) {
-        if (connId >= 0) Wmbridge.callWriteAudio(connId, callId, pcm)
-    }
-
-    fun callReadAudio(callId: String, timeoutMs: Long): ByteArray? =
-        if (connId < 0) null else Wmbridge.callReadAudio(connId, callId, timeoutMs)
+    fun callExchangeAudio(callId: String, pcm: ByteArray): ByteArray? =
+        if (connId < 0) null else Wmbridge.callExchangeAudio(connId, callId, pcm)
 
     override fun onLog(level: Long, message: String) {
         when (level) {

@@ -12,12 +12,18 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
+
+	"unichat/gobridge/aec"
 )
 
+const CallFrameBytes = callAecFrame * 2
+
 const (
-	callMicBacklog     = 3
-	callSpeakerBacklog = 8
-	callNoAnswer       = 60 * time.Second
+	callMicBacklog = 3
+	callFarBacklog = 8
+	callNoAnswer   = 60 * time.Second
+	callAecFrame   = 320
+	callAecTail    = 8000
 )
 
 type liveCall struct {
@@ -25,9 +31,20 @@ type liveCall struct {
 	chatId  string
 	mu      sync.Mutex
 	mic     []float32
-	speaker chan []byte
+	far     []int16
 	ended   chan struct{}
 	endOnce sync.Once
+
+	aecMu    sync.Mutex
+	aec      *aec.Canceller
+	nearBuf  [callAecFrame]int16
+	farBuf   [callAecFrame]int16
+	cleanBuf [callAecFrame]int16
+	outBuf   [CallFrameBytes]byte
+}
+
+func dropFront[T any](q []T, n int) []T {
+	return q[:copy(q, q[n:])]
 }
 
 func (lc *liveCall) ReadFrame() ([]float32, error) {
@@ -37,34 +54,28 @@ func (lc *liveCall) ReadFrame() ([]float32, error) {
 		return nil, nil
 	}
 	frame := append([]float32(nil), lc.mic[:meowcaller.FrameSamples]...)
-	lc.mic = lc.mic[meowcaller.FrameSamples:]
+	lc.mic = dropFront(lc.mic, meowcaller.FrameSamples)
 	return frame, nil
 }
 
 func (lc *liveCall) Close() error { return nil }
 
 func (lc *liveCall) WriteFrame(frame []float32) error {
-	out := make([]byte, len(frame)*2)
-	for i, s := range frame {
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	for _, s := range frame {
 		v := s * 32768
 		if v > 32767 {
 			v = 32767
 		} else if v < -32768 {
 			v = -32768
 		}
-		binary.LittleEndian.PutUint16(out[i*2:], uint16(int16(v)))
+		lc.far = append(lc.far, int16(v))
 	}
-	for {
-		select {
-		case lc.speaker <- out:
-			return nil
-		default:
-		}
-		select {
-		case <-lc.speaker:
-		default:
-		}
+	if over := len(lc.far) - callFarBacklog*meowcaller.FrameSamples; over > 0 {
+		lc.far = dropFront(lc.far, over)
 	}
+	return nil
 }
 
 type callSet struct {
@@ -90,7 +101,9 @@ func installCalls(c *conn, wa *whatsmeow.Client) {
 	mc.OnIncomingCall(func(call *meowcaller.Call) {
 		lc := set.track(c, call, reactionUserId(c, call.Peer().ToNonAD()))
 		reason := ""
-		if call.IsVideo() {
+		if _, group := call.GroupState(); group {
+			reason = "group"
+		} else if call.IsVideo() {
 			reason = "video"
 		}
 		c.listener.OnCall(call.ID(), lc.chatId, "incoming", reason)
@@ -118,10 +131,10 @@ func (s *callSet) get(callId string) *liveCall {
 
 func (s *callSet) track(c *conn, call *meowcaller.Call, chatId string) *liveCall {
 	lc := &liveCall{
-		call:    call,
-		chatId:  chatId,
-		speaker: make(chan []byte, callSpeakerBacklog),
-		ended:   make(chan struct{}),
+		call:   call,
+		chatId: chatId,
+		aec:    aec.New(callAecFrame, callAecTail, meowcaller.SampleRate),
+		ended:  make(chan struct{}),
 	}
 	id := call.ID()
 	s.mu.Lock()
@@ -137,6 +150,12 @@ func (s *callSet) track(c *conn, call *meowcaller.Call, chatId string) *liveCall
 	})
 	call.OnEnd(func(reason string) {
 		lc.endOnce.Do(func() { close(lc.ended) })
+		lc.aecMu.Lock()
+		if lc.aec != nil {
+			lc.aec.Close()
+			lc.aec = nil
+		}
+		lc.aecMu.Unlock()
 		s.mu.Lock()
 		delete(s.calls, id)
 		s.mu.Unlock()
@@ -212,32 +231,35 @@ func CallSetMuted(connId int, callId string, muted bool) {
 	}
 }
 
-func CallWriteAudio(connId int, callId string, pcm []byte) {
+func CallExchangeAudio(connId int, callId string, pcm []byte) []byte {
 	lc := liveCallOf(connId, callId)
-	if lc == nil {
-		return
+	if lc == nil || len(pcm) != CallFrameBytes {
+		return nil
+	}
+	lc.aecMu.Lock()
+	defer lc.aecMu.Unlock()
+	near, far, clean := lc.nearBuf[:], lc.farBuf[:], lc.cleanBuf[:]
+	for i := range near {
+		near[i] = int16(binary.LittleEndian.Uint16(pcm[i*2:]))
+	}
+	clear(far)
+	lc.mu.Lock()
+	lc.far = dropFront(lc.far, copy(far, lc.far))
+	lc.mu.Unlock()
+	if lc.aec != nil {
+		lc.aec.Process(near, far, clean)
+		near = clean
 	}
 	lc.mu.Lock()
-	for i := 0; i+1 < len(pcm); i += 2 {
-		lc.mic = append(lc.mic, float32(int16(binary.LittleEndian.Uint16(pcm[i:])))/32768)
+	for _, v := range near {
+		lc.mic = append(lc.mic, float32(v)/32768)
 	}
 	if over := len(lc.mic) - callMicBacklog*meowcaller.FrameSamples; over > 0 {
-		lc.mic = lc.mic[over:]
+		lc.mic = dropFront(lc.mic, over)
 	}
 	lc.mu.Unlock()
-}
-
-func CallReadAudio(connId int, callId string, timeoutMs int) []byte {
-	lc := liveCallOf(connId, callId)
-	if lc == nil {
-		return nil
+	for i, v := range far {
+		binary.LittleEndian.PutUint16(lc.outBuf[i*2:], uint16(v))
 	}
-	select {
-	case b := <-lc.speaker:
-		return b
-	case <-lc.ended:
-		return nil
-	case <-time.After(time.Duration(timeoutMs) * time.Millisecond):
-		return nil
-	}
+	return lc.outBuf[:]
 }

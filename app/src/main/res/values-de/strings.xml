@@ -419,4 +419,9 @@
     <string name="call_declined">Abgelehnter Sprachanruf</string>
     <string name="call_answered_elsewhere">Auf einem anderen Gerät angenommen</string>
     <string name="call_not_answered">Keine Antwort</string>
+    <string name="call_route_phone">Telefon</string>
+    <string name="call_audio_output">Audioausgabe</string>
+    <string name="call_missed_video">Verpasster Videoanruf</string>
+    <string name="call_missed_group">Verpasster Gruppenanruf</string>
+    <string name="call_audio_failed">Mikrofon oder Lautsprecher nicht verfügbar</string>
 </resources>

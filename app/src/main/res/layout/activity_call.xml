@@ -81,7 +81,7 @@
             android:layout_height="60dp"
             android:background="@drawable/call_btn_neutral"
             android:src="@drawable/ic_volume_up"
-            android:contentDescription="@string/call_speaker" />
+            android:contentDescription="@string/call_audio_output" />
 
         <ImageButton
             android:id="@+id/callHangup"

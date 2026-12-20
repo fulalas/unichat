@@ -419,4 +419,9 @@
     <string name="call_declined">Chiamata vocale rifiutata</string>
     <string name="call_answered_elsewhere">Risposto su un altro dispositivo</string>
     <string name="call_not_answered">Nessuna risposta</string>
+    <string name="call_route_phone">Telefono</string>
+    <string name="call_audio_output">Uscita audio</string>
+    <string name="call_missed_video">Videochiamata persa</string>
+    <string name="call_missed_group">Chiamata di gruppo persa</string>
+    <string name="call_audio_failed">Impossibile usare il microfono o l\'altoparlante</string>
 </resources>

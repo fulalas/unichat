@@ -41,6 +41,7 @@ class MessageAdapter(
     private val onContactClick: (MessageRow) -> Unit,
     private val onContactMessage: (MessageRow) -> Unit,
     private val onMessageActions: (MessageRow) -> Unit,
+    private val onCallLogClick: (MessageRow) -> Unit,
     private val onReactionsClick: (MessageRow) -> Unit,
     private val onQuoteClick: (MessageRow) -> Unit,
     private val onRetrySend: (MessageRow) -> Unit = {},
@@ -491,6 +492,7 @@ class MessageAdapter(
                 "document" -> onDocumentClick(m)
                 in VIDEO_TYPES -> onVideoOpen(m)
                 "location" -> onLocationClick(m)
+                CALL_LOG_TYPE -> onCallLogClick(m)
                 else -> onMessageActions(m)
             }
         }

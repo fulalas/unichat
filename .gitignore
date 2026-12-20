@@ -41,3 +41,6 @@ tdjson/td/
 
 # meowcaller sources fetched by build.sh (tracks upstream main)
 gobridge/ext/meowcaller/
+
+# speexdsp sources fetched by build.sh (tracks upstream master)
+gobridge/ext/speexdsp/

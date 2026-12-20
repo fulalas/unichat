@@ -437,4 +437,9 @@
     <string name="call_declined">Відхилений голосовий дзвінок</string>
     <string name="call_answered_elsewhere">Прийнято на іншому пристрої</string>
     <string name="call_not_answered">Немає відповіді</string>
+    <string name="call_route_phone">Телефон</string>
+    <string name="call_audio_output">Аудіовихід</string>
+    <string name="call_missed_video">Пропущений відеодзвінок</string>
+    <string name="call_missed_group">Пропущений груповий дзвінок</string>
+    <string name="call_audio_failed">Не вдалося використати мікрофон або динамік</string>
 </resources>

@@ -419,4 +419,9 @@
     <string name="call_declined">Reddedilen sesli arama</string>
     <string name="call_answered_elsewhere">Başka bir cihazda yanıtlandı</string>
     <string name="call_not_answered">Yanıt yok</string>
+    <string name="call_route_phone">Telefon</string>
+    <string name="call_audio_output">Ses çıkışı</string>
+    <string name="call_missed_video">Cevapsız görüntülü arama</string>
+    <string name="call_missed_group">Cevapsız grup araması</string>
+    <string name="call_audio_failed">Mikrofon veya hoparlör kullanılamadı</string>
 </resources>

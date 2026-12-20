@@ -3,6 +3,7 @@ package wmbridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -279,11 +280,11 @@ func JoinGroupLink(connId int, link string) string {
 	}
 	id := strFromJid(jid)
 	info, err := c.getClient().GetGroupInfo(ctx, jid)
+	if errors.Is(err, whatsmeow.ErrNotInGroup) || (err == nil && info != nil && !c.isMember(info)) {
+		return JoinRequested
+	}
 	if err != nil || info == nil {
 		return id
-	}
-	if !c.isMember(info) {
-		return JoinRequested
 	}
 	c.listener.OnContact(id, info.Name, "", false, true, false)
 	c.listener.OnChat(id, info.Name, 0, false, time.Now().Unix())

@@ -12,6 +12,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 
@@ -76,7 +77,7 @@ class CallActivity : BaseActivity(), Calls.Listener {
             if (shown == null) finish()
         }
         muteBtn.setOnClickListener { shown?.let { Calls.setMuted(!it.muted) } }
-        speakerBtn.setOnClickListener { shown?.let { Calls.setSpeaker(!it.speaker) } }
+        speakerBtn.setOnClickListener { pickOutput() }
         Calls.addListener(this)
         if (savedInstanceState == null) handle(intent)
         else Calls.current?.let { render(it) } ?: finish()
@@ -172,13 +173,38 @@ class CallActivity : BaseActivity(), Calls.Listener {
         incomingRow.visibility = if (incoming) View.VISIBLE else View.GONE
         activeRow.visibility = if (incoming || call.phase == Calls.Phase.ENDED) View.GONE else View.VISIBLE
         muteBtn.setToggled(call.muted)
-        speakerBtn.setToggled(call.speaker)
+        speakerBtn.setToggled(call.route == Calls.Route.SPEAKER || call.route == Calls.Route.BLUETOOTH)
+        speakerBtn.setImageResource(
+            if (call.route == Calls.Route.BLUETOOTH) R.drawable.ic_bluetooth else R.drawable.ic_volume_up
+        )
         if (call.phase == Calls.Phase.ACTIVE) ticker.run()
-        setProximity(!incoming && call.phase != Calls.Phase.ENDED && !call.speaker)
+        setProximity(!incoming && call.phase != Calls.Phase.ENDED && call.route == Calls.Route.EARPIECE)
         if (call.phase == Calls.Phase.ENDED) {
-            if (call.endReason == Calls.FAILED) Toast.makeText(this, R.string.call_failed, Toast.LENGTH_SHORT).show()
+            when (call.endReason) {
+                Calls.FAILED -> Toast.makeText(this, R.string.call_failed, Toast.LENGTH_SHORT).show()
+                Calls.AUDIO_FAILED -> Toast.makeText(this, R.string.call_audio_failed, Toast.LENGTH_LONG).show()
+            }
             main.postDelayed(closer, CLOSE_DELAY_MS)
         }
+    }
+
+    private fun pickOutput() {
+        val call = shown ?: return
+        val outputs = Calls.outputs()
+        if (outputs.size <= 2) {
+            Calls.setRoute(if (call.route == Calls.Route.SPEAKER) outputs[0].route else Calls.Route.SPEAKER)
+            return
+        }
+        val popup = PopupMenu(this, speakerBtn)
+        outputs.forEachIndexed { i, out ->
+            popup.menu.add(0, i, i, out.label).isChecked = out.route == call.route
+        }
+        popup.menu.setGroupCheckable(0, true, true)
+        popup.setOnMenuItemClickListener { item ->
+            Calls.setRoute(outputs[item.itemId].route)
+            true
+        }
+        popup.show()
     }
 
     private fun ImageButton.setToggled(on: Boolean) {

@@ -428,4 +428,9 @@
     <string name="call_declined">Declined voice call</string>
     <string name="call_answered_elsewhere">Answered on another device</string>
     <string name="call_not_answered">No answer</string>
+    <string name="call_route_phone">Phone</string>
+    <string name="call_audio_output">Audio output</string>
+    <string name="call_missed_video">Missed video call</string>
+    <string name="call_missed_group">Missed group call</string>
+    <string name="call_audio_failed">Couldn\'t use the microphone or speaker</string>
 </resources>

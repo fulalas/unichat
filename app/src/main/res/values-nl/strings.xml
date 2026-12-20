@@ -419,4 +419,9 @@
     <string name="call_declined">Geweigerde spraakoproep</string>
     <string name="call_answered_elsewhere">Opgenomen op een ander apparaat</string>
     <string name="call_not_answered">Geen antwoord</string>
+    <string name="call_route_phone">Telefoon</string>
+    <string name="call_audio_output">Audio-uitvoer</string>
+    <string name="call_missed_video">Gemiste video-oproep</string>
+    <string name="call_missed_group">Gemiste groepsoproep</string>
+    <string name="call_audio_failed">Kan de microfoon of luidspreker niet gebruiken</string>
 </resources>

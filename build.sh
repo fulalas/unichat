@@ -45,6 +45,7 @@ WHATSMEOW_REPO="https://github.com/tulir/whatsmeow.git"
 WHATSMEOW_BRANCH="main"
 SIGNALMEOW_REPO="https://github.com/mautrix/signal.git"
 MEOWCALLER_REPO="https://github.com/purpshell/meowcaller.git"
+SPEEXDSP_REPO="https://github.com/xiph/speexdsp.git"
 
 UPDATE_DAYS="${UNICHAT_UPDATE_DAYS:-7}"
 UPDATE_STAMP="$DIR/gobridge/ext/.upstream-checked"
@@ -374,10 +375,19 @@ ensure_meowcaller() {
     echo "$FETCHED_COMMIT" > "$stamp"
 }
 
+ensure_speexdsp() {
+    local dest="$DIR/gobridge/ext/speexdsp"
+    local stamp="$dest/.sd-commit"
+    fetch_branch_head speexdsp "$SPEEXDSP_REPO" master "$dest" "$stamp" || return 0
+    swap_in_checkout "$dest.new" "$dest"
+    echo "$FETCHED_COMMIT" > "$stamp"
+}
+
 if [ "$APK_ONLY" != 1 ]; then
     ensure_whatsmeow
     ensure_signalmeow
     ensure_meowcaller
+    ensure_speexdsp
     refresh_go_deps
     NDK_LLVM="${ANDROID_NDK_HOME:-$ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64"
     # Must run after ensure_signalmeow: it reads the required libsignal version

@@ -437,4 +437,9 @@
     <string name="call_declined">Odrzucone połączenie głosowe</string>
     <string name="call_answered_elsewhere">Odebrano na innym urządzeniu</string>
     <string name="call_not_answered">Brak odpowiedzi</string>
+    <string name="call_route_phone">Telefon</string>
+    <string name="call_audio_output">Wyjście audio</string>
+    <string name="call_missed_video">Nieodebrane połączenie wideo</string>
+    <string name="call_missed_group">Nieodebrane połączenie grupowe</string>
+    <string name="call_audio_failed">Nie można użyć mikrofonu ani głośnika</string>
 </resources>

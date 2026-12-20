@@ -325,6 +325,7 @@ object AudioPlayer {
     private fun releaseAudioMode() {
         if (!ownsAudioMode) return
         ownsAudioMode = false
+        if (Calls.isBusy()) return
         audioManager?.let {
             it.mode = AudioManager.MODE_NORMAL
             speakerOff(it)
@@ -342,6 +343,7 @@ object AudioPlayer {
 
     private fun applyRoute(commMode: Boolean) {
         val am = audioManager ?: return
+        if (Calls.isBusy()) return
         if (commMode) {
             am.mode = AudioManager.MODE_IN_COMMUNICATION
             ownsAudioMode = true
@@ -351,12 +353,16 @@ object AudioPlayer {
         }
     }
 
+    @Suppress("DEPRECATION")
     internal fun speakerOff(am: AudioManager) {
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             am.clearCommunicationDevice()
         } else {
-            @Suppress("DEPRECATION")
             am.isSpeakerphoneOn = false
+            if (am.isBluetoothScoOn) {
+                am.isBluetoothScoOn = false
+                am.stopBluetoothSco()
+            }
         }
     }
 

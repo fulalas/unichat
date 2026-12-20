@@ -410,4 +410,9 @@
     <string name="call_declined">已拒绝的语音来电</string>
     <string name="call_answered_elsewhere">已在其他设备上接听</string>
     <string name="call_not_answered">无人接听</string>
+    <string name="call_route_phone">手机</string>
+    <string name="call_audio_output">音频输出</string>
+    <string name="call_missed_video">未接视频来电</string>
+    <string name="call_missed_group">未接群组通话</string>
+    <string name="call_audio_failed">无法使用麦克风或扬声器</string>
 </resources>
