@@ -511,7 +511,7 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
                 setTitle(if (unmuting) R.string.unmute_chat else R.string.mute_chat)
                 setIcon(if (unmuting) null else getDrawable(R.drawable.ic_mute))
             }
-            menu.findItem(M_OPEN_OTHER)?.isVisible = chats.size == 1
+            menu.findItem(M_OPEN_OTHER)?.isVisible = chats.size == 1 && !chats[0].isGroup
             menu.findItem(M_LEAVE)?.apply {
                 isVisible = chats.all { Bridge.canLeave(it.id) }
                 if (isVisible) setTitle(leaveLabel(chats.map { it.id }))
@@ -542,10 +542,6 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
     }
 
     private fun openOnOtherAccount(chat: ChatRow) {
-        if (chat.isGroup) {
-            Toast.makeText(this, R.string.no_number_for_chat, Toast.LENGTH_SHORT).show()
-            return
-        }
         val own = Accounts.ofChat(chat.id).proto
         val digits = Bridge.db.contactPhone(chat.id).ifEmpty {
             if (isPhoneId(chat.id)) chat.id.substringBefore('@') else ""
