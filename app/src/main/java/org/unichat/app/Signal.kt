@@ -374,6 +374,8 @@ object Signal : EventListener {
     override fun onChatState(chatId: String, userId: String, state: String) =
         Bridge.onChatState(chatId, userId, state)
 
+    override fun onCall(callId: String, chatId: String, state: String, reason: String) {}
+
     override fun onLog(level: Long, message: String) {
         when (level) {
             3L -> Log.e(TAG, message)

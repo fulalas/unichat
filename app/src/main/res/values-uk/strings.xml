@@ -415,4 +415,26 @@
     <string name="group_link_turn_on">Увімкнути</string>
     <string name="group_link_turn_off">Вимкнути посилання</string>
     <string name="group_join_requested">Запит на приєднання надіслано</string>
+    <string name="call_voice">Голосовий дзвінок</string>
+    <string name="call_incoming_voice">Вхідний голосовий дзвінок</string>
+    <string name="call_calling">Виклик…</string>
+    <string name="call_connecting">З\'єднання…</string>
+    <string name="call_ongoing">Триває голосовий дзвінок</string>
+    <string name="call_ended">Дзвінок завершено</string>
+    <string name="call_answer">Відповісти</string>
+    <string name="call_decline">Відхилити</string>
+    <string name="call_hangup">Завершити</string>
+    <string name="call_mute">Без звуку</string>
+    <string name="call_speaker">Динамік</string>
+    <string name="call_failed">Не вдалося зателефонувати</string>
+    <string name="call_mic_needed">Для дзвінків потрібен доступ до мікрофона</string>
+    <string name="channel_calls">Дзвінки</string>
+    <string name="channel_call_ongoing">Поточний дзвінок</string>
+    <string name="call_log_duration">%1$s · %2$s</string>
+    <string name="call_incoming">Вхідний дзвінок</string>
+    <string name="call_outgoing">Вихідний дзвінок</string>
+    <string name="call_missed">Пропущений голосовий дзвінок</string>
+    <string name="call_declined">Відхилений голосовий дзвінок</string>
+    <string name="call_answered_elsewhere">Прийнято на іншому пристрої</string>
+    <string name="call_not_answered">Немає відповіді</string>
 </resources>

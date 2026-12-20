@@ -1414,7 +1414,8 @@ private const val UNREAD_REACTION_PAGE = 100
         }
         val res = request(JSONObject().put("@type", "joinChatByInviteLink").put("invite_link", link))
         return joinOutcome(res) {
-            res?.optLong("chat_id")?.takeIf { it != 0L }?.let { idFor(it) }.orEmpty()
+            val raw = res?.let { it.optLong("chat_id").takeIf { id -> id != 0L } ?: it.optLong("id") } ?: 0L
+            if (raw == 0L) "" else idFor(raw)
         }
     }
 

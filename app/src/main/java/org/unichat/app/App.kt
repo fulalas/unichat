@@ -12,6 +12,7 @@ class App : Application() {
         super.onCreate()
         AppCompatDelegate.setDefaultNightMode(Prefs.nightMode(this))
         AudioPlayer.init(this)
+        Calls.init(this)
         LinkPreview.init(this)
         Bridge.warmUp(this)
         Io.files.execute { Search.fold('á') }

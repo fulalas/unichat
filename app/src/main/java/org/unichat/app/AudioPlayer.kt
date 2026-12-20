@@ -351,7 +351,7 @@ object AudioPlayer {
         }
     }
 
-    private fun speakerOff(am: AudioManager) {
+    internal fun speakerOff(am: AudioManager) {
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             am.clearCommunicationDevice()
         } else {

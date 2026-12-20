@@ -397,4 +397,26 @@
     <string name="group_link_turn_on">Aanzetten</string>
     <string name="group_link_turn_off">Link uitzetten</string>
     <string name="group_join_requested">Verzoek om lid te worden verstuurd</string>
+    <string name="call_voice">Spraakoproep</string>
+    <string name="call_incoming_voice">Inkomende spraakoproep</string>
+    <string name="call_calling">Bellen…</string>
+    <string name="call_connecting">Verbinden…</string>
+    <string name="call_ongoing">Lopende spraakoproep</string>
+    <string name="call_ended">Oproep beëindigd</string>
+    <string name="call_answer">Opnemen</string>
+    <string name="call_decline">Weigeren</string>
+    <string name="call_hangup">Ophangen</string>
+    <string name="call_mute">Dempen</string>
+    <string name="call_speaker">Luidspreker</string>
+    <string name="call_failed">Kan niet bellen</string>
+    <string name="call_mic_needed">Bellen heeft toegang tot de microfoon nodig</string>
+    <string name="channel_calls">Oproepen</string>
+    <string name="channel_call_ongoing">Lopende oproep</string>
+    <string name="call_log_duration">%1$s · %2$s</string>
+    <string name="call_incoming">Inkomende oproep</string>
+    <string name="call_outgoing">Uitgaande oproep</string>
+    <string name="call_missed">Gemiste spraakoproep</string>
+    <string name="call_declined">Geweigerde spraakoproep</string>
+    <string name="call_answered_elsewhere">Opgenomen op een ander apparaat</string>
+    <string name="call_not_answered">Geen antwoord</string>
 </resources>

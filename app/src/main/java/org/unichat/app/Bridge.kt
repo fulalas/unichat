@@ -659,16 +659,7 @@ object Bridge : EventListener {
 
         private val contactSweepDone = HashSet<String>()
 
-        override fun openChat(chatId: String) {
-            if (!isNewsletterId(chatId) || connId < 0) return
-            if (System.currentTimeMillis() < (liveUntil[chatId] ?: 0L)) return
-            mediaExecutor.execute {
-                val seconds = Wmbridge.newsletterOpen(connId, chatId)
-                if (seconds > 0) liveUntil[chatId] = System.currentTimeMillis() + seconds * 1000
-            }
-        }
-
-        private val liveUntil = ConcurrentHashMap<String, Long>()
+        override fun openChat(chatId: String) = subscribeChannel(chatId)
 
         override fun requestInitialHistory(chatId: String) {
             if (isNewsletterId(chatId)) {
@@ -784,7 +775,9 @@ object Bridge : EventListener {
         override fun joinByLink(link: String) = when {
             connId < 0 -> JoinResult.Failed
             link.contains("/channel/") -> JoinResult.of(Wmbridge.followChannelLink(connId, link))
-            else -> JoinResult.of(Wmbridge.joinGroupLink(connId, link))
+            else -> Wmbridge.joinGroupLink(connId, link).let {
+                if (it == Wmbridge.JoinRequested) JoinResult.Requested else JoinResult.of(it)
+            }
         }
         override val groupPhotoSupported get() = true
         override fun canAddToGroup(id: String) = isPhoneId(id)
@@ -1194,7 +1187,7 @@ object Bridge : EventListener {
     }
 
     fun deleteChat(chatId: String, deleteMedia: Boolean) = protoExecutor(chatId).execute {
-        val recent = db.recentMessages(chatId, 5)
+        val recent = db.recentMessages(chatId, 5, remoteOnly = true)
         proto(chatId).deleteChat(chatId, deleteMedia, recent)
         executor.execute { forgetChat(chatId, deleteMedia) }
     }
@@ -2240,9 +2233,10 @@ object Bridge : EventListener {
         proto(chatId).reportVisible(chatId, msgIds)
 
     private fun markChatReadWa(chatId: String) = executor.execute {
-        val latest = db.latestUnread(chatId) ?: return@execute
+        db.latestUnread(chatId) ?: return@execute
+        val latest = db.latestUnread(chatId, remoteOnly = true)
         db.markChatRead(chatId)
-        Wmbridge.markRead(connId, chatId, latest.senderId, latest.id, latest.timeSent)
+        if (latest != null) Wmbridge.markRead(connId, chatId, latest.senderId, latest.id, latest.timeSent)
         notifyChatsChanged()
     }
 
@@ -2374,7 +2368,7 @@ object Bridge : EventListener {
         notifyChatsChanged()
     }
 
-    private fun isWaId(id: String): Boolean =
+    internal fun isWaId(id: String): Boolean =
         id.isNotEmpty() && Accounts.ofChat(id).proto == ProtoPicker.WA
 
     internal fun onFileTransferDone(chatId: String, msgId: String, filePath: String, status: Int) =
@@ -2464,14 +2458,32 @@ object Bridge : EventListener {
         scheduleNotify()
     }
 
+    private val channelLiveUntil = ConcurrentHashMap<String, Long>()
+
+    private fun subscribeChannel(chatId: String) {
+        if (!isNewsletterId(chatId) || connId < 0 || state != "connected") return
+        if (System.currentTimeMillis() < (channelLiveUntil[chatId] ?: 0L)) return
+        mediaExecutor.execute {
+            val seconds = Wmbridge.newsletterOpen(connId, chatId)
+            if (seconds <= 0) return@execute
+            channelLiveUntil[chatId] = System.currentTimeMillis() + seconds * 1000
+            retryScheduler.schedule(
+                { if (activeChatId == chatId) subscribeChannel(chatId) }, seconds, TimeUnit.SECONDS,
+            )
+        }
+    }
+
     override fun onStateChanged(state: String) {
         val wasConnected = this.state == "connected"
         this.state = state
         Log.i(TAG, "state: $state")
+        if (state == "logged_out") Calls.onLoggedOut()
         if (state == "connected" && !wasConnected) {
             reconcileMutes()
             presenceSubscribed.clear()
             sendOnline()
+            channelLiveUntil.clear()
+            subscribeChannel(activeChatId)
         }
         notifyAccountState(ProtoPicker.WA, state)
     }
@@ -2910,6 +2922,29 @@ object Bridge : EventListener {
         }
         notifyUi { it.onPresence(userId, isOnline, lastSeenOf(userId)) }
     }
+
+    override fun onCall(callId: String, chatId: String, state: String, reason: String) {
+        Calls.onEvent(callId, chatId, state, reason)
+    }
+
+    fun callStart(chatId: String): String = if (connId < 0) "" else Wmbridge.callStart(connId, chatId)
+
+    fun callAnswer(callId: String): Boolean = connId >= 0 && Wmbridge.callAnswer(connId, callId)
+
+    fun callReject(callId: String) { if (connId >= 0) Wmbridge.callReject(connId, callId) }
+
+    fun callHangup(callId: String) { if (connId >= 0) Wmbridge.callHangup(connId, callId) }
+
+    fun callSetMuted(callId: String, muted: Boolean) {
+        if (connId >= 0) Wmbridge.callSetMuted(connId, callId, muted)
+    }
+
+    fun callWriteAudio(callId: String, pcm: ByteArray) {
+        if (connId >= 0) Wmbridge.callWriteAudio(connId, callId, pcm)
+    }
+
+    fun callReadAudio(callId: String, timeoutMs: Long): ByteArray? =
+        if (connId < 0) null else Wmbridge.callReadAudio(connId, callId, timeoutMs)
 
     override fun onLog(level: Long, message: String) {
         when (level) {

@@ -397,4 +397,26 @@
     <string name="group_link_turn_on">Activer</string>
     <string name="group_link_turn_off">Désactiver le lien</string>
     <string name="group_join_requested">Demande d\'adhésion envoyée</string>
+    <string name="call_voice">Appel vocal</string>
+    <string name="call_incoming_voice">Appel vocal entrant</string>
+    <string name="call_calling">Appel en cours…</string>
+    <string name="call_connecting">Connexion…</string>
+    <string name="call_ongoing">Appel vocal en cours</string>
+    <string name="call_ended">Appel terminé</string>
+    <string name="call_answer">Répondre</string>
+    <string name="call_decline">Refuser</string>
+    <string name="call_hangup">Raccrocher</string>
+    <string name="call_mute">Muet</string>
+    <string name="call_speaker">Haut-parleur</string>
+    <string name="call_failed">Impossible de passer l\'appel</string>
+    <string name="call_mic_needed">Les appels ont besoin du micro</string>
+    <string name="channel_calls">Appels</string>
+    <string name="channel_call_ongoing">Appel en cours</string>
+    <string name="call_log_duration">%1$s · %2$s</string>
+    <string name="call_incoming">Appel entrant</string>
+    <string name="call_outgoing">Appel sortant</string>
+    <string name="call_missed">Appel vocal manqué</string>
+    <string name="call_declined">Appel vocal refusé</string>
+    <string name="call_answered_elsewhere">Répondu sur un autre appareil</string>
+    <string name="call_not_answered">Pas de réponse</string>
 </resources>

@@ -17,6 +17,16 @@
         <item name="chatMsgSelected">@color/msg_selected</item>
     </style>
 
+    <style name="Theme.UniChat.Call">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/call_bg</item>
+        <item name="android:statusBarColor">@color/call_bg</item>
+        <item name="android:navigationBarColor">@color/call_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+
     <style name="ThemeOverlay.UniChat.Wa" parent="">
         <item name="colorAccent">@color/accent_wa</item>
         <item name="chatAccent">@color/accent_wa</item>

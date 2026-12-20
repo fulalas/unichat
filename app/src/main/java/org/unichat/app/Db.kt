@@ -108,11 +108,7 @@ fun previewLabel(
             val label = ctx.getString(labelRes, text)
             if (emoji && icon.isNotEmpty()) "$icon $label" else label
         }
-        in LABEL_ONLY_TYPES -> {
-            val (icon, labelRes) = LABEL_ONLY_TYPES.getValue(msgType)
-            val label = ctx.getString(labelRes)
-            if (emoji) "$icon $label" else label
-        }
+        in LABEL_ONLY_TYPES -> LABEL_ONLY_TYPES.getValue(msgType).let { (icon, labelRes) -> labeled(icon, labelRes) }
         else -> text
     }
 }
@@ -127,6 +123,10 @@ val CAPTION_TYPES = setOf("image", "video", "gif")
 
 const val UNDECRYPTABLE_TYPE = "undecryptable"
 
+const val CALL_LOG_TYPE = "call_log"
+
+private const val REMOTE_ONLY = "msg_type<>'$CALL_LOG_TYPE'"
+
 val LABEL_ONLY_TYPES: Map<String, Pair<String, Int>> = mapOf(
     "viewonce" to ("🔒" to R.string.view_once_label),
     UNDECRYPTABLE_TYPE to ("⏳" to R.string.undecryptable_label),
@@ -135,6 +135,7 @@ val LABEL_ONLY_TYPES: Map<String, Pair<String, Int>> = mapOf(
     "groupinvite" to ("👥" to R.string.group_invite_label),
     "livelocation" to ("📍" to R.string.live_location_label),
     "call" to ("📞" to R.string.call_label),
+    CALL_LOG_TYPE to ("📞" to R.string.call_label),
     "left" to ("🚪" to R.string.left_group_label),
     "joined" to ("👋" to R.string.joined_group_label),
 )
@@ -151,7 +152,7 @@ const val COUNT_REACTOR = "count:"
 
 val MEMBER_EVENT_TYPES = setOf("left", "removed", "added", "promoted", "demoted")
 
-val SYSTEM_TYPES = MEMBER_EVENT_TYPES + setOf("joined", "renamed")
+val SYSTEM_TYPES = MEMBER_EVENT_TYPES + setOf("joined", "renamed", CALL_LOG_TYPE)
 
 fun reactionPreview(
     ctx: Context, emoji: String?, who: String, msgType: String, msgText: String,
@@ -776,9 +777,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
         }
     }
 
-    fun recentMessages(chatId: String, limit: Int): List<MessageRow> = queryList(
+    fun recentMessages(chatId: String, limit: Int, remoteOnly: Boolean = false): List<MessageRow> = queryList(
         "SELECT id, sender_id, from_me, time_sent FROM messages WHERE chat_id=? " +
-            "AND send_pending=0 AND send_failed=0 ORDER BY time_sent DESC, rowid DESC LIMIT $limit",
+            "AND send_pending=0 AND send_failed=0" + (if (remoteOnly) " AND $REMOTE_ONLY" else "") +
+            " ORDER BY time_sent DESC, rowid DESC LIMIT $limit",
         arrayOf(chatId)
     ) {
         MessageRow(
@@ -1124,8 +1126,11 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
         .sortedBy { (id, _) -> id.substringAfterLast('-').toInt() }
         .map { (_, fileId) -> fileId }
 
-    fun latestUnread(chatId: String): MessageRow? =
-        oneMessage(chatId, "from_me=0 AND is_read=0", "time_sent DESC, rowid DESC")
+    fun latestUnread(chatId: String, remoteOnly: Boolean = false): MessageRow? = oneMessage(
+        chatId,
+        "from_me=0 AND is_read=0" + if (remoteOnly) " AND $REMOTE_ONLY" else "",
+        "time_sent DESC, rowid DESC",
+    )
 
     fun firstUnread(chatId: String): MessageRow? =
         oneMessage(chatId, "from_me=0 AND is_read=0 AND time_sent>0", "time_sent ASC, rowid ASC")
@@ -1607,10 +1612,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
     }
 
     fun oldestMessage(chatId: String): MessageRow? =
-        oneMessage(chatId, "time_sent>0", "time_sent ASC")
+        oneMessage(chatId, "time_sent>0 AND $REMOTE_ONLY", "time_sent ASC")
 
     fun newestMessage(chatId: String): MessageRow? =
-        oneMessage(chatId, "time_sent>0", "time_sent DESC, rowid DESC")
+        oneMessage(chatId, "time_sent>0 AND $REMOTE_ONLY", "time_sent DESC, rowid DESC")
 
     fun messageCount(chatId: String): Int = queryFirst(
         "SELECT COUNT(*) FROM messages WHERE chat_id=?", arrayOf(chatId)

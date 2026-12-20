@@ -79,7 +79,8 @@ object FullSync : Bridge.UiListener {
 
     private fun run(ctx: Context, mine: Job) {
         val proto = mine.proto
-        val alive = { job === mine }
+        val account = Accounts.of(proto)
+        val alive = { job === mine && account.isLinked() && Prefs.protoEnabled(ctx, proto) }
         try {
             if (!alive()) return
             val chats = Bridge.visibleChats()

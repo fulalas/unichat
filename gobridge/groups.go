@@ -278,9 +278,25 @@ func JoinGroupLink(connId int, link string) string {
 		return ""
 	}
 	id := strFromJid(jid)
-	if info, err := c.getClient().GetGroupInfo(ctx, jid); err == nil && info != nil {
-		c.listener.OnContact(id, info.Name, "", false, true, false)
-		c.listener.OnChat(id, info.Name, 0, false, time.Now().Unix())
+	info, err := c.getClient().GetGroupInfo(ctx, jid)
+	if err != nil || info == nil {
+		return id
 	}
+	if !c.isMember(info) {
+		return JoinRequested
+	}
+	c.listener.OnContact(id, info.Name, "", false, true, false)
+	c.listener.OnChat(id, info.Name, 0, false, time.Now().Unix())
 	return id
+}
+
+const JoinRequested = "requested"
+
+func (c *conn) isMember(info *types.GroupInfo) bool {
+	for _, p := range info.Participants {
+		if c.isSelf(strFromJid(p.JID)) || c.isSelf(strFromJid(p.PhoneNumber)) {
+			return true
+		}
+	}
+	return false
 }

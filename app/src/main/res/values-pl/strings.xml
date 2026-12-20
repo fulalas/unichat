@@ -415,4 +415,26 @@
     <string name="group_link_turn_on">Włącz</string>
     <string name="group_link_turn_off">Wyłącz link</string>
     <string name="group_join_requested">Wysłano prośbę o dołączenie</string>
+    <string name="call_voice">Połączenie głosowe</string>
+    <string name="call_incoming_voice">Przychodzące połączenie głosowe</string>
+    <string name="call_calling">Dzwonienie…</string>
+    <string name="call_connecting">Łączenie…</string>
+    <string name="call_ongoing">Trwające połączenie głosowe</string>
+    <string name="call_ended">Połączenie zakończone</string>
+    <string name="call_answer">Odbierz</string>
+    <string name="call_decline">Odrzuć</string>
+    <string name="call_hangup">Rozłącz</string>
+    <string name="call_mute">Wycisz</string>
+    <string name="call_speaker">Głośnik</string>
+    <string name="call_failed">Nie udało się nawiązać połączenia</string>
+    <string name="call_mic_needed">Połączenia wymagają dostępu do mikrofonu</string>
+    <string name="channel_calls">Połączenia</string>
+    <string name="channel_call_ongoing">Trwające połączenie</string>
+    <string name="call_log_duration">%1$s · %2$s</string>
+    <string name="call_incoming">Połączenie przychodzące</string>
+    <string name="call_outgoing">Połączenie wychodzące</string>
+    <string name="call_missed">Nieodebrane połączenie głosowe</string>
+    <string name="call_declined">Odrzucone połączenie głosowe</string>
+    <string name="call_answered_elsewhere">Odebrano na innym urządzeniu</string>
+    <string name="call_not_answered">Brak odpowiedzi</string>
 </resources>

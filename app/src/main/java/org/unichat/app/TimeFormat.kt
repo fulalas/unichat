@@ -55,6 +55,10 @@ object TimeFormat {
         return "%d:%02d".format(s / 60, s % 60)
     }
 
+    fun duration(seconds: Int): String =
+        if (seconds < 3600) mmss(seconds)
+        else "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
+
     fun parseSeconds(text: String): Int {
         val parts = text.split(":")
         if (parts.size != 2) return 0

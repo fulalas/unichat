@@ -397,4 +397,26 @@
     <string name="group_link_turn_on">Ativar</string>
     <string name="group_link_turn_off">Desativar link</string>
     <string name="group_join_requested">Pedido para entrar enviado</string>
+    <string name="call_voice">Chamada de voz</string>
+    <string name="call_incoming_voice">Chamada de voz recebida</string>
+    <string name="call_calling">Chamando…</string>
+    <string name="call_connecting">Conectando…</string>
+    <string name="call_ongoing">Chamada de voz em andamento</string>
+    <string name="call_ended">Chamada encerrada</string>
+    <string name="call_answer">Atender</string>
+    <string name="call_decline">Recusar</string>
+    <string name="call_hangup">Desligar</string>
+    <string name="call_mute">Silenciar</string>
+    <string name="call_speaker">Alto-falante</string>
+    <string name="call_failed">Não foi possível fazer a chamada</string>
+    <string name="call_mic_needed">As chamadas precisam de acesso ao microfone</string>
+    <string name="channel_calls">Chamadas</string>
+    <string name="channel_call_ongoing">Chamada em andamento</string>
+    <string name="call_log_duration">%1$s · %2$s</string>
+    <string name="call_incoming">Chamada recebida</string>
+    <string name="call_outgoing">Chamada feita</string>
+    <string name="call_missed">Chamada de voz perdida</string>
+    <string name="call_declined">Chamada de voz recusada</string>
+    <string name="call_answered_elsewhere">Atendida em outro aparelho</string>
+    <string name="call_not_answered">Sem resposta</string>
 </resources>

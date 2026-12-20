@@ -397,4 +397,26 @@
     <string name="group_link_turn_on">Aç</string>
     <string name="group_link_turn_off">Bağlantıyı kapat</string>
     <string name="group_join_requested">Katılma isteği gönderildi</string>
+    <string name="call_voice">Sesli arama</string>
+    <string name="call_incoming_voice">Gelen sesli arama</string>
+    <string name="call_calling">Aranıyor…</string>
+    <string name="call_connecting">Bağlanıyor…</string>
+    <string name="call_ongoing">Süren sesli arama</string>
+    <string name="call_ended">Arama sona erdi</string>
+    <string name="call_answer">Yanıtla</string>
+    <string name="call_decline">Reddet</string>
+    <string name="call_hangup">Kapat</string>
+    <string name="call_mute">Sessiz</string>
+    <string name="call_speaker">Hoparlör</string>
+    <string name="call_failed">Arama yapılamadı</string>
+    <string name="call_mic_needed">Aramalar için mikrofon erişimi gerekli</string>
+    <string name="channel_calls">Aramalar</string>
+    <string name="channel_call_ongoing">Süren arama</string>
+    <string name="call_log_duration">%1$s · %2$s</string>
+    <string name="call_incoming">Gelen arama</string>
+    <string name="call_outgoing">Giden arama</string>
+    <string name="call_missed">Cevapsız sesli arama</string>
+    <string name="call_declined">Reddedilen sesli arama</string>
+    <string name="call_answered_elsewhere">Başka bir cihazda yanıtlandı</string>
+    <string name="call_not_answered">Yanıt yok</string>
 </resources>

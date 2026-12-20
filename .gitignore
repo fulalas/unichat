@@ -38,3 +38,6 @@ gobridge/ext/.upstream-checked
 
 # TDLib sources, fetched by build-tdlib.sh (tracks upstream master)
 tdjson/td/
+
+# meowcaller sources fetched by build.sh (tracks upstream main)
+gobridge/ext/meowcaller/

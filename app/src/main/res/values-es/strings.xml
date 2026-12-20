@@ -397,4 +397,26 @@
     <string name="group_link_turn_on">Activar</string>
     <string name="group_link_turn_off">Desactivar enlace</string>
     <string name="group_join_requested">Solicitud para unirte enviada</string>
+    <string name="call_voice">Llamada de voz</string>
+    <string name="call_incoming_voice">Llamada de voz entrante</string>
+    <string name="call_calling">Llamando…</string>
+    <string name="call_connecting">Conectando…</string>
+    <string name="call_ongoing">Llamada de voz en curso</string>
+    <string name="call_ended">Llamada finalizada</string>
+    <string name="call_answer">Contestar</string>
+    <string name="call_decline">Rechazar</string>
+    <string name="call_hangup">Colgar</string>
+    <string name="call_mute">Silenciar</string>
+    <string name="call_speaker">Altavoz</string>
+    <string name="call_failed">No se pudo hacer la llamada</string>
+    <string name="call_mic_needed">Las llamadas necesitan acceso al micrófono</string>
+    <string name="channel_calls">Llamadas</string>
+    <string name="channel_call_ongoing">Llamada en curso</string>
+    <string name="call_log_duration">%1$s · %2$s</string>
+    <string name="call_incoming">Llamada entrante</string>
+    <string name="call_outgoing">Llamada saliente</string>
+    <string name="call_missed">Llamada de voz perdida</string>
+    <string name="call_declined">Llamada de voz rechazada</string>
+    <string name="call_answered_elsewhere">Contestada en otro dispositivo</string>
+    <string name="call_not_answered">Sin respuesta</string>
 </resources>

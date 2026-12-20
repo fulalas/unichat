@@ -415,4 +415,26 @@
     <string name="group_link_turn_on">Включить</string>
     <string name="group_link_turn_off">Выключить ссылку</string>
     <string name="group_join_requested">Заявка на вступление отправлена</string>
+    <string name="call_voice">Голосовой звонок</string>
+    <string name="call_incoming_voice">Входящий голосовой звонок</string>
+    <string name="call_calling">Вызов…</string>
+    <string name="call_connecting">Соединение…</string>
+    <string name="call_ongoing">Идёт голосовой звонок</string>
+    <string name="call_ended">Звонок завершён</string>
+    <string name="call_answer">Ответить</string>
+    <string name="call_decline">Отклонить</string>
+    <string name="call_hangup">Завершить</string>
+    <string name="call_mute">Без звука</string>
+    <string name="call_speaker">Динамик</string>
+    <string name="call_failed">Не удалось позвонить</string>
+    <string name="call_mic_needed">Для звонков нужен доступ к микрофону</string>
+    <string name="channel_calls">Звонки</string>
+    <string name="channel_call_ongoing">Текущий звонок</string>
+    <string name="call_log_duration">%1$s · %2$s</string>
+    <string name="call_incoming">Входящий звонок</string>
+    <string name="call_outgoing">Исходящий звонок</string>
+    <string name="call_missed">Пропущенный голосовой звонок</string>
+    <string name="call_declined">Отклонённый голосовой звонок</string>
+    <string name="call_answered_elsewhere">Принят на другом устройстве</string>
+    <string name="call_not_answered">Нет ответа</string>
 </resources>

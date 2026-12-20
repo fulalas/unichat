@@ -388,4 +388,26 @@
     <string name="group_link_turn_on">开启</string>
     <string name="group_link_turn_off">关闭链接</string>
     <string name="group_join_requested">已发送加入请求</string>
+    <string name="call_voice">语音通话</string>
+    <string name="call_incoming_voice">语音来电</string>
+    <string name="call_calling">正在呼叫…</string>
+    <string name="call_connecting">正在连接…</string>
+    <string name="call_ongoing">语音通话中</string>
+    <string name="call_ended">通话已结束</string>
+    <string name="call_answer">接听</string>
+    <string name="call_decline">拒绝</string>
+    <string name="call_hangup">挂断</string>
+    <string name="call_mute">静音</string>
+    <string name="call_speaker">扬声器</string>
+    <string name="call_failed">无法发起通话</string>
+    <string name="call_mic_needed">通话需要麦克风权限</string>
+    <string name="channel_calls">通话</string>
+    <string name="channel_call_ongoing">正在通话</string>
+    <string name="call_log_duration">%1$s · %2$s</string>
+    <string name="call_incoming">来电</string>
+    <string name="call_outgoing">去电</string>
+    <string name="call_missed">未接语音来电</string>
+    <string name="call_declined">已拒绝的语音来电</string>
+    <string name="call_answered_elsewhere">已在其他设备上接听</string>
+    <string name="call_not_answered">无人接听</string>
 </resources>

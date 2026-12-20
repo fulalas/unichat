@@ -44,6 +44,7 @@ TOOLCHAIN="$(mkdir -p "$(dirname "$ENV_FILE")" && cd "$(dirname "$ENV_FILE")" &&
 WHATSMEOW_REPO="https://github.com/tulir/whatsmeow.git"
 WHATSMEOW_BRANCH="main"
 SIGNALMEOW_REPO="https://github.com/mautrix/signal.git"
+MEOWCALLER_REPO="https://github.com/purpshell/meowcaller.git"
 
 UPDATE_DAYS="${UNICHAT_UPDATE_DAYS:-7}"
 UPDATE_STAMP="$DIR/gobridge/ext/.upstream-checked"
@@ -210,7 +211,8 @@ refresh_go_deps() {
     if [ ! -f "$gb/go.mod" ] || update_due; then
         upgrade=1
     elif [ ! "$gb/ext/whatsmeow/.wm-commit" -nt "$gb/go.mod" ] &&
-         [ ! "$gb/ext/signal/.sg-tag" -nt "$gb/go.mod" ]; then
+         [ ! "$gb/ext/signal/.sg-tag" -nt "$gb/go.mod" ] &&
+         [ ! "$gb/ext/meowcaller/.mc-commit" -nt "$gb/go.mod" ]; then
         return
     fi
     echo "== Resolving Go dependencies =="
@@ -222,6 +224,8 @@ refresh_go_deps() {
              go mod edit -require=go.mau.fi/whatsmeow@v0.0.0 -replace=go.mau.fi/whatsmeow=./ext/whatsmeow \
                          -require=go.mau.fi/mautrix-signal@v0.0.0 -replace=go.mau.fi/mautrix-signal=./ext/signal &&
              go get -tool golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind; }; } &&
+         go mod edit -require=github.com/purpshell/meowcaller@v0.0.0 \
+                     -replace=github.com/purpshell/meowcaller=./ext/meowcaller &&
          { [ "$upgrade" = 0 ] || go get -u ./... tool go@latest; } &&
          go mod tidy && touch go.mod &&
          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind ); then
@@ -280,52 +284,59 @@ ensure_signalmeow() {
     exit 1
 }
 
-ensure_whatsmeow() {
-    local dest="$DIR/gobridge/ext/whatsmeow"
-    local stamp="$dest/.wm-commit"
-    local patch="$DIR/gobridge/ext/whatsmeow-local.patch"
+fetch_branch_head() {
+    local name="$1" repo="$2" branch="$3" dest="$4" stamp="$5"
     local lsout latest
     if [ -d "$dest" ] && ! update_due; then
-        echo "== whatsmeow up to date @ $(cut -c1-12 "$stamp" 2>/dev/null) =="
-        return
+        echo "== $name up to date @ $(cut -c1-12 "$stamp" 2>/dev/null) =="
+        return 1
     fi
     # Separate ls-remote's exit status from its output: a non-zero exit means the
     # remote is unreachable (offline); a zero exit with empty output means the
     # branch doesn't exist — a hard error, never a reason to build something stale.
-    if lsout=$(git ls-remote "$WHATSMEOW_REPO" "refs/heads/$WHATSMEOW_BRANCH" 2>/dev/null); then
+    if lsout=$(git ls-remote "$repo" "refs/heads/$branch" 2>/dev/null); then
         latest=$(printf '%s' "$lsout" | cut -f1)
         if [ -z "$latest" ]; then
-            echo "whatsmeow: branch '$WHATSMEOW_BRANCH' not found at $WHATSMEOW_REPO" >&2
+            echo "$name: branch '$branch' not found at $repo" >&2
             exit 1
         fi
     else
-        [ -d "$dest" ] && { echo "== whatsmeow: upstream unreachable; using existing checkout =="; return; }
-        echo "whatsmeow: upstream unreachable and nothing fetched yet" >&2
+        [ -d "$dest" ] && { echo "== $name: upstream unreachable; using existing checkout =="; return 1; }
+        echo "$name: upstream unreachable and nothing fetched yet" >&2
         exit 1
     fi
     if [ -d "$dest" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$latest" ]; then
-        echo "== whatsmeow up to date @ ${latest:0:12} =="
-        return
+        echo "== $name up to date @ ${latest:0:12} =="
+        return 1
     fi
     if [ -d "$dest" ]; then
-        echo "== Updating whatsmeow -> ${latest:0:12} (replacing existing checkout) =="
+        echo "== Updating $name -> ${latest:0:12} (replacing existing checkout) =="
     else
-        echo "== Fetching whatsmeow @ ${latest:0:12} (upstream $WHATSMEOW_BRANCH) =="
+        echo "== Fetching $name @ ${latest:0:12} (upstream $branch) =="
     fi
     local staging="$dest.new"
     rm -rf "$staging"
     mkdir -p "$staging"
     if ! (
         git -C "$staging" init -q &&
-        git -C "$staging" remote add origin "$WHATSMEOW_REPO" &&
+        git -C "$staging" remote add origin "$repo" &&
         git -C "$staging" fetch -q --depth 1 origin "$latest" &&
         git -C "$staging" checkout -q FETCH_HEAD
     ); then
         rm -rf "$staging"
-        echo "whatsmeow: fetch of ${latest:0:12} failed; keeping the existing checkout" >&2
-        [ -d "$dest" ] && return
+        echo "$name: fetch of ${latest:0:12} failed; keeping the existing checkout" >&2
+        [ -d "$dest" ] && return 1
         exit 1
     fi
+    FETCHED_COMMIT="$latest"
+}
+
+ensure_whatsmeow() {
+    local dest="$DIR/gobridge/ext/whatsmeow"
+    local stamp="$dest/.wm-commit"
+    local patch="$DIR/gobridge/ext/whatsmeow-local.patch"
+    fetch_branch_head whatsmeow "$WHATSMEOW_REPO" "$WHATSMEOW_BRANCH" "$dest" "$stamp" || return 0
+    local staging="$dest.new" latest="$FETCHED_COMMIT"
     if [ -f "$patch" ]; then
         # The patch records the commit it was written against; surface the drift
         # instead of leaving it to be discovered by a failed apply.
@@ -350,9 +361,23 @@ ensure_whatsmeow() {
     echo "$latest" > "$stamp"
 }
 
+ensure_meowcaller() {
+    local dest="$DIR/gobridge/ext/meowcaller"
+    local stamp="$dest/.mc-commit"
+    fetch_branch_head meowcaller "$MEOWCALLER_REPO" main "$dest" "$stamp" || return 0
+    local staging="$dest.new"
+    rm -rf "$staging/examples" "$staging/audio/malgo" "$staging/e2e"
+    grep -rlZ --include='*.go' 'github.com/polymorfa/hypermeow' "$staging" |
+        xargs -0 -r sed -i 's#github.com/polymorfa/hypermeow#go.mau.fi/whatsmeow#g'
+    ( cd "$staging" && go mod edit -droprequire=github.com/polymorfa/hypermeow )
+    swap_in_checkout "$staging" "$dest"
+    echo "$FETCHED_COMMIT" > "$stamp"
+}
+
 if [ "$APK_ONLY" != 1 ]; then
     ensure_whatsmeow
     ensure_signalmeow
+    ensure_meowcaller
     refresh_go_deps
     NDK_LLVM="${ANDROID_NDK_HOME:-$ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64"
     # Must run after ensure_signalmeow: it reads the required libsignal version

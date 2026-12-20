@@ -69,6 +69,7 @@ type EventListener interface {
 	OnChatHistoryDelivered(chatId string, count int, forExport bool, oldestId string, oldestTime int64, oldestFromMe bool)
 	OnExportMessage(chatId string, msgId string, senderId string, text string, fromMe bool, timeSent int64, msgType string, fileId string, senderName string, isEdited bool)
 	OnExportRevoke(chatId string, msgId string)
+	OnCall(callId string, chatId string, state string, reason string)
 	OnLog(level int, message string)
 }
 
@@ -82,6 +83,7 @@ const (
 type conn struct {
 	id int
 	clientPtr atomic.Pointer[whatsmeow.Client]
+	calls     atomic.Pointer[callSet]
 	container *sqlstore.Container
 	path      string
 	listener  EventListener
@@ -91,6 +93,7 @@ type conn struct {
 	stateDelivering bool
 	loginActive     bool
 	loginGen int
+	loginCancel context.CancelFunc
 	qrReady  bool
 	pendingPairPhone string
 	pairSentRound    int
@@ -327,6 +330,7 @@ func newDeviceClient(connId int, c *conn, deviceStore *store.Device) *whatsmeow.
 	if client != nil {
 		client.AutomaticMessageRerequestFromPhone = true
 		client.AddEventHandler(func(evt interface{}) { handleEvent(connId, c, evt) })
+		installCalls(c, client)
 	}
 	return client
 }
@@ -387,7 +391,12 @@ func StopLogin(connId int) {
 	mx.Lock()
 	active := c.loginActive
 	c.loginActive = false
+	cancel := c.loginCancel
+	c.loginCancel = nil
 	mx.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if active && c.getClient().Store.ID == nil {
 		c.getClient().Disconnect()
 	}
@@ -433,8 +442,18 @@ func loginLoop(c *conn, gen int) {
 		}
 		c.setState("connecting")
 
-		ch, err := c.getClient().GetQRChannel(context.Background())
+		ctx, cancel := context.WithCancel(context.Background())
+		mx.Lock()
+		if c.loginGen != gen {
+			mx.Unlock()
+			cancel()
+			return
+		}
+		c.loginCancel = cancel
+		mx.Unlock()
+		ch, err := c.getClient().GetQRChannel(ctx)
 		if err != nil {
+			cancel()
 			if errors.Is(err, whatsmeow.ErrQRStoreContainsID) {
 				_ = c.getClient().Connect()
 				return
@@ -445,6 +464,7 @@ func loginLoop(c *conn, gen int) {
 		}
 
 		if err := c.getClient().Connect(); err != nil {
+			cancel()
 			c.log(LogError, fmt.Sprintf("connect failed %v", err))
 			c.setState("disconnected")
 			return
@@ -462,9 +482,11 @@ func loginLoop(c *conn, gen int) {
 			case whatsmeow.QRChannelSuccess.Event:
 				c.log(LogInfo, "qr channel success")
 				c.clearPendingPair()
+				cancel()
 				return
 			case whatsmeow.QRChannelClientOutdated.Event:
 				c.setState("outdated")
+				cancel()
 				return
 			case whatsmeow.QRChannelTimeout.Event:
 				c.log(LogWarning, "qr timeout, restarting login flow")
@@ -472,12 +494,14 @@ func loginLoop(c *conn, gen int) {
 			case whatsmeow.QRChannelEventError:
 				c.log(LogError, fmt.Sprintf("qr channel error %v", evt.Error))
 				c.setState("disconnected")
+				cancel()
 				return
 			default:
 				c.log(LogWarning, "qr channel event (ignored) "+evt.Event)
 			}
 		}
 
+		cancel()
 		c.setLoginQrReady(gen, false)
 		if !timedOut {
 			return

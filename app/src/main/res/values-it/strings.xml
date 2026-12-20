@@ -397,4 +397,26 @@
     <string name="group_link_turn_on">Attiva</string>
     <string name="group_link_turn_off">Disattiva link</string>
     <string name="group_join_requested">Richiesta di accesso inviata</string>
+    <string name="call_voice">Chiamata vocale</string>
+    <string name="call_incoming_voice">Chiamata vocale in arrivo</string>
+    <string name="call_calling">Chiamata…</string>
+    <string name="call_connecting">Connessione…</string>
+    <string name="call_ongoing">Chiamata vocale in corso</string>
+    <string name="call_ended">Chiamata terminata</string>
+    <string name="call_answer">Rispondi</string>
+    <string name="call_decline">Rifiuta</string>
+    <string name="call_hangup">Riaggancia</string>
+    <string name="call_mute">Muto</string>
+    <string name="call_speaker">Altoparlante</string>
+    <string name="call_failed">Impossibile avviare la chiamata</string>
+    <string name="call_mic_needed">Le chiamate richiedono l\'accesso al microfono</string>
+    <string name="channel_calls">Chiamate</string>
+    <string name="channel_call_ongoing">Chiamata in corso</string>
+    <string name="call_log_duration">%1$s · %2$s</string>
+    <string name="call_incoming">Chiamata in arrivo</string>
+    <string name="call_outgoing">Chiamata in uscita</string>
+    <string name="call_missed">Chiamata vocale persa</string>
+    <string name="call_declined">Chiamata vocale rifiutata</string>
+    <string name="call_answered_elsewhere">Risposto su un altro dispositivo</string>
+    <string name="call_not_answered">Nessuna risposta</string>
 </resources>

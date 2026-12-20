@@ -397,4 +397,26 @@
     <string name="group_link_turn_on">Einschalten</string>
     <string name="group_link_turn_off">Link ausschalten</string>
     <string name="group_join_requested">Beitrittsanfrage gesendet</string>
+    <string name="call_voice">Sprachanruf</string>
+    <string name="call_incoming_voice">Eingehender Sprachanruf</string>
+    <string name="call_calling">Wird angerufen…</string>
+    <string name="call_connecting">Verbinden…</string>
+    <string name="call_ongoing">Laufender Sprachanruf</string>
+    <string name="call_ended">Anruf beendet</string>
+    <string name="call_answer">Annehmen</string>
+    <string name="call_decline">Ablehnen</string>
+    <string name="call_hangup">Auflegen</string>
+    <string name="call_mute">Stumm</string>
+    <string name="call_speaker">Lautsprecher</string>
+    <string name="call_failed">Anruf konnte nicht gestartet werden</string>
+    <string name="call_mic_needed">Anrufe brauchen Zugriff auf das Mikrofon</string>
+    <string name="channel_calls">Anrufe</string>
+    <string name="channel_call_ongoing">Laufender Anruf</string>
+    <string name="call_log_duration">%1$s · %2$s</string>
+    <string name="call_incoming">Eingehender Anruf</string>
+    <string name="call_outgoing">Ausgehender Anruf</string>
+    <string name="call_missed">Verpasster Sprachanruf</string>
+    <string name="call_declined">Abgelehnter Sprachanruf</string>
+    <string name="call_answered_elsewhere">Auf einem anderen Gerät angenommen</string>
+    <string name="call_not_answered">Keine Antwort</string>
 </resources>

@@ -38,6 +38,10 @@ How each one signs in:
   channel from its link; hide all channels from the ⋮ menu
 - Sync the full history of every chat on an account from Manage accounts
   (Wi-Fi only); WhatsApp can also ask for the full history when linking
+- WhatsApp voice calls with one person, via
+  [meowcaller](https://github.com/purpshell/meowcaller): call from the chat's
+  phone button, answer from the lock screen, mute, speaker; every call leaves a
+  line in the chat, and missed calls notify
 - Voice messages play in sequence even when the screen is off
 - Search chats from the list; search messages inside a chat, going further back
   on demand
@@ -73,7 +77,9 @@ How each one signs in:
 
 ## Limitations
 
-- No voice or video calls; a call you get shows as a line in the chat
+- Calls are WhatsApp only, voice only, and with one person; Telegram and
+  Signal calls show as a line in the chat
+- One call at a time: a second incoming call is declined and logged as missed
 - No sticker or GIF search — only stickers you saved or imported
 - No internal video player — when tapping a video, the external player
   installed on the device will open the video
@@ -153,7 +159,7 @@ cp telegram.properties.template telegram.properties   # then fill it in
 
 UniChat is licensed under the [GNU AGPL v3.0 or later](LICENSE), because it
 includes signalmeow and libsignal, which are AGPL. Other bundled libraries:
-whatsmeow (MPL-2.0), TDLib (Boost 1.0), OpenSSL (Apache-2.0), AndroidX,
+whatsmeow (MPL-2.0), meowcaller (MIT), TDLib (Boost 1.0), OpenSSL (Apache-2.0), AndroidX,
 Media3 and ZXing (Apache-2.0).
 
 ## Donate

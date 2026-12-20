@@ -210,11 +210,21 @@ class ContactInfoActivity : BaseActivity(), Bridge.UiListener {
     private fun showGroupSettings(details: GroupDetails) {
         val labels = arrayOf(getString(R.string.group_only_admins_send), getString(R.string.group_only_admins_edit))
         val checked = booleanArrayOf(details.announce, details.locked)
-        androidx.appcompat.app.AlertDialog.Builder(this)
+        var dialog: androidx.appcompat.app.AlertDialog? = null
+        dialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.group_settings)
             .setMultiChoiceItems(labels, checked) { _, which, on ->
                 val flag = if (which == 0) GroupFlag.ANNOUNCE else GroupFlag.LOCKED
-                groupOp { Bridge.setGroupFlag(chatId, flag, on) }
+                runGroupOp({ Bridge.setGroupFlag(chatId, flag, on) }) { ok ->
+                    if (ok == true) {
+                        Toast.makeText(this, R.string.group_updated, Toast.LENGTH_SHORT).show()
+                        loadMembers()
+                    } else {
+                        checked[which] = !on
+                        dialog?.listView?.setItemChecked(which, !on)
+                        Toast.makeText(this, R.string.group_update_failed, Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
             .setPositiveButton(android.R.string.ok, null)
             .show()

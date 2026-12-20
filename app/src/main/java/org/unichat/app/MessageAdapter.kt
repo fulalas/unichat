@@ -929,7 +929,7 @@ class MessageAdapter(
                 if (poll != null) bindPoll(holder, msg, poll)
             }
             in LABEL_ONLY_TYPES -> holder.text.text =
-                previewLabel(ctx, msg.msgType, "", emoji = true)
+                previewLabel(ctx, msg.msgType, msg.text, emoji = true)
             in TEXT_EVENT_TYPES -> holder.text.text = previewLabel(ctx, msg.msgType, msg.text, emoji = true)
             else -> {
                 holder.text.text = highlighted(ctx, msg.text)

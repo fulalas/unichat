@@ -241,6 +241,10 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         toolbarSubtitle = toolbarView.findViewById(R.id.toolbarSubtitle)
         val toolbarAvatar = toolbarView.findViewById<android.widget.ImageView>(R.id.toolbarAvatar)
         toolbarView.findViewById<ImageButton>(R.id.toolbarSearch).setOnClickListener { openSearch() }
+        toolbarView.findViewById<ImageButton>(R.id.toolbarCall).apply {
+            visibility = if (Calls.canCall(chatId)) android.view.View.VISIBLE else android.view.View.GONE
+            setOnClickListener { startCall() }
+        }
         toolbarView.findViewById<ImageButton>(R.id.toolbarMenu).setOnClickListener { showChatMenu(it) }
         supportActionBar?.apply {
             setDisplayHomeAsUpEnabled(true)
@@ -1447,6 +1451,14 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             }
         }
         showPopup(popup)
+    }
+
+    private fun startCall() {
+        if (Calls.isBusy()) {
+            Calls.openScreen(this)
+            return
+        }
+        Calls.openScreen(this, chatId)
     }
 
     private fun confirmLeave() {

@@ -406,4 +406,26 @@
     <string name="group_link_turn_on">Turn on</string>
     <string name="group_link_turn_off">Turn off link</string>
     <string name="group_join_requested">Join request sent</string>
+    <string name="call_voice">Voice call</string>
+    <string name="call_incoming_voice">Incoming voice call</string>
+    <string name="call_calling">Calling…</string>
+    <string name="call_connecting">Connecting…</string>
+    <string name="call_ongoing">Ongoing voice call</string>
+    <string name="call_ended">Call ended</string>
+    <string name="call_answer">Answer</string>
+    <string name="call_decline">Decline</string>
+    <string name="call_hangup">Hang up</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_speaker">Speaker</string>
+    <string name="call_failed">Couldn\'t place the call</string>
+    <string name="call_mic_needed">Calls need microphone access</string>
+    <string name="channel_calls">Calls</string>
+    <string name="channel_call_ongoing">Ongoing call</string>
+    <string name="call_log_duration">%1$s · %2$s</string>
+    <string name="call_incoming">Incoming call</string>
+    <string name="call_outgoing">Outgoing call</string>
+    <string name="call_missed">Missed voice call</string>
+    <string name="call_declined">Declined voice call</string>
+    <string name="call_answered_elsewhere">Answered on another device</string>
+    <string name="call_not_answered">No answer</string>
 </resources>
