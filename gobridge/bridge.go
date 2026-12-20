@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -47,6 +48,11 @@ type EventListener interface {
 	OnMessage(chatId string, msgId string, senderId string, text string, fromMe bool, timeSent int64, isRead bool, msgType string, fileId string, fileSize int64, latitude float64, longitude float64, isHistory bool, isEdited bool, quotedId string, quotedText string, quotedType string, senderName string, isForwarded bool)
 	OnMessageDeleted(chatId string, msgId string)
 	OnReaction(chatId string, msgId string, senderId string, emoji string, reactedAt int64)
+	OnPoll(chatId string, msgId string, options string, multi bool)
+	OnPollVote(chatId string, pollId string, voterId string, choices string, votedAt int64)
+	OnPollClosed(chatId string, msgId string)
+	OnServerId(chatId string, msgId string, serverId int64)
+	OnReactionCounts(chatId string, msgId string, serverId int64, counts string)
 	OnFileDownloaded(chatId string, msgId string, filePath string, status int)
 	OnDownloadProgress(chatId string, msgId string, done int64, total int64)
 	OnThumbnail(chatId string, msgId string, data []byte)
@@ -761,37 +767,6 @@ func splitIds(ids string) []string {
 	return out
 }
 
-func GetGroupMembers(connId int, chatId string) string {
-	c := getConn(connId)
-	if c == nil {
-		return ""
-	}
-	groupJid, err := types.ParseJID(chatId)
-	if err != nil || groupJid.Server != types.GroupServer {
-		return ""
-	}
-	info, err := c.getClient().GetGroupInfo(context.Background(), groupJid)
-	if err != nil {
-		c.log(LogWarning, fmt.Sprintf("group info error %v", err))
-		return ""
-	}
-	var b strings.Builder
-	for _, p := range info.Participants {
-		if p.Error != 0 || p.JID.IsEmpty() {
-			continue
-		}
-		chatJid := p.JID
-		if !p.PhoneNumber.IsEmpty() {
-			chatJid = p.PhoneNumber
-		}
-		b.WriteString(strFromJid(chatJid))
-		b.WriteString("\t")
-		b.WriteString(strFromJid(p.JID))
-		b.WriteString("\n")
-	}
-	return b.String()
-}
-
 func SendLocation(connId int, chatId string, msgId string, latitude float64, longitude float64) string {
 	c := getConn(connId)
 	if c == nil {
@@ -1010,6 +985,7 @@ func echoSentMessage(c *conn, chatJid types.JID, resp whatsmeow.SendResponse, me
 		messageInfo.Sender = *c.getClient().Store.ID
 	}
 	messageInfo.ID = resp.ID
+	messageInfo.ServerID = resp.ServerID
 	messageInfo.Timestamp = resp.Timestamp
 	handleMessageFull(c, messageInfo, message, false, false, false, false, true)
 }
@@ -2579,10 +2555,12 @@ func handleEvent(connId int, c *conn, rawEvt interface{}) {
 		handleMediaRetryEvent(c, evt)
 
 	case *events.GroupInfo:
-		handleGroupLeave(c, evt)
+		handleGroupEvent(c, evt)
 
 	case *events.Picture:
 		handlePictureChange(c, evt)
+	case *events.NewsletterLiveUpdate:
+		handleNewsletterLiveUpdate(c, evt)
 	}
 }
 
@@ -2620,9 +2598,9 @@ func removeAvatarFiles(c *conn, chatId string) {
 	}
 }
 
-func handleGroupLeave(c *conn, evt *events.GroupInfo) {
+func handleGroupEvent(c *conn, evt *events.GroupInfo) {
 	client := c.getClient()
-	if client == nil || len(evt.Leave) == 0 {
+	if client == nil {
 		return
 	}
 	chatId := getChatId(client, &evt.JID, nil)
@@ -2630,25 +2608,52 @@ func handleGroupLeave(c *conn, evt *events.GroupInfo) {
 	if evt.Sender != nil {
 		senderId = getUserId(client, &evt.JID, evt.Sender)
 	}
-	leaver := getUserId(client, &evt.JID, &evt.Leave[0])
-	ids := make([]string, 0, len(evt.Leave))
-	for i := range evt.Leave {
-		ids = append(ids, getUserId(client, nil, &evt.Leave[i]))
-	}
-	msgType, text := "removed", strings.Join(ids, ",")
-	if len(ids) == 1 && (senderId == "" || senderId == leaver) {
-		msgType, text, senderId = "left", "", leaver
-	} else if senderId == "" {
-		senderId = chatId
-	}
-	fromMe := false
-	if id := client.Store.ID; id != nil {
-		fromMe = senderId == strFromJid(id.ToNonAD()) || senderId == strFromJid(client.Store.LID.ToNonAD())
-	}
 	timeSent := evt.Timestamp.Unix()
-	msgId := fmt.Sprintf("leave-%d-%s", timeSent, ids[0])
-	c.listener.OnMessage(chatId, msgId, senderId, text, fromMe, timeSent, true, msgType,
-		"", 0, 0, 0, false, false, "", "", "", "", false)
+	emit := func(msgId, sender, msgType, text string) {
+		if sender == "" {
+			sender = chatId
+		}
+		c.listener.OnMessage(chatId, msgId, sender, text, c.isSelf(sender), timeSent, true, msgType,
+			"", 0, 0, 0, false, false, "", "", "", "", false)
+	}
+	lineId := func(msgType, key string) string { return fmt.Sprintf("%s-%d-%s", msgType, timeSent, key) }
+	members := func(jids []types.JID) (string, string) {
+		ids := make([]string, 0, len(jids))
+		for i := range jids {
+			ids = append(ids, getUserId(client, nil, &jids[i]))
+		}
+		return strings.Join(ids, ","), ids[0]
+	}
+	if len(evt.Leave) > 0 {
+		text, first := members(evt.Leave)
+		leaver := getUserId(client, &evt.JID, &evt.Leave[0])
+		if len(evt.Leave) == 1 && (senderId == "" || senderId == leaver) {
+			emit(lineId("leave", first), leaver, "left", "")
+		} else {
+			emit(lineId("leave", first), senderId, "removed", text)
+		}
+	}
+	if len(evt.Join) > 0 {
+		text, first := members(evt.Join)
+		joiner := getUserId(client, &evt.JID, &evt.Join[0])
+		if len(evt.Join) == 1 && (senderId == "" || evt.JoinReason == "invite" || senderId == joiner) {
+			emit(lineId("joined", first), joiner, "joined", "")
+		} else {
+			emit(lineId("added", first), senderId, "added", text)
+		}
+	}
+	if len(evt.Promote) > 0 {
+		text, first := members(evt.Promote)
+		emit(lineId("promoted", first), senderId, "promoted", text)
+	}
+	if len(evt.Demote) > 0 {
+		text, first := members(evt.Demote)
+		emit(lineId("demoted", first), senderId, "demoted", text)
+	}
+	if evt.Name != nil && evt.Name.Name != "" {
+		c.listener.OnContact(chatId, evt.Name.Name, "", false, true, false)
+		emit(lineId("renamed", ""), senderId, "renamed", evt.Name.Name)
+	}
 }
 
 func handleMediaRetryEvent(c *conn, evt *events.MediaRetry) {
@@ -2752,6 +2757,7 @@ func handleHistorySync(c *conn, historySync *events.HistorySync) {
 			peerRead  bool
 			played    bool
 			reactions []*waWeb.Reaction
+			votes     []*waWeb.PollUpdate
 		}
 		pageSize, oldestId, oldestTime, oldestFromMe := historyPage(conversation.GetMessages())
 
@@ -2768,7 +2774,7 @@ func handleHistorySync(c *conn, historySync *events.HistorySync) {
 			played := status >= waWeb.WebMessageInfo_PLAYED
 			unwrapped := (&events.Message{RawMessage: message}).UnwrapRaw()
 			parsed = append(parsed, parsedMsg{messageInfo, unwrapped.Message, unwrapped.IsViewOnce,
-				peerRead, played, webMessageInfo.GetReactions()})
+				peerRead, played, webMessageInfo.GetReactions(), webMessageInfo.GetPollUpdates()})
 		}
 
 		sort.SliceStable(parsed, func(i, j int) bool {
@@ -2843,6 +2849,14 @@ func handleHistorySync(c *conn, historySync *events.HistorySync) {
 				c.listener.OnReaction(
 					getChatId(client, &p.info.Chat, &p.info.Sender),
 					p.info.ID, sender, reaction.GetText(), reaction.GetSenderTimestampMS()/1000)
+			}
+			for _, vote := range p.votes {
+				voter := reactionSender(c, chatJid, vote.GetPollUpdateMessageKey())
+				if voter == "" {
+					continue
+				}
+				c.listener.OnPollVote(getChatId(client, &p.info.Chat, &p.info.Sender), p.info.ID, voter,
+					pollHashes(vote.GetVote().GetSelectedOptions()), vote.GetSenderTimestampMS()/1000)
 			}
 			hasMessages = true
 			if t := p.info.Timestamp.Unix(); t > lastMessageTime {
@@ -2931,6 +2945,10 @@ func handleMessageFull(c *conn, messageInfo types.MessageInfo, msg *waE2E.Messag
 		}
 		return
 	}
+	if msg.GetPollUpdateMessage() != nil {
+		handlePollVote(c, messageInfo, msg)
+		return
+	}
 
 	isEdited := len(messageInfo.Edit) > 0
 	switch action, target, inner := protocolOf(msg); action {
@@ -2962,8 +2980,14 @@ func handleMessageFull(c *conn, messageInfo types.MessageInfo, msg *waE2E.Messag
 		isRead, content.msgType, content.fileId, content.fileSize, content.latitude, content.longitude,
 		isHistory, isEdited, content.quotedId, content.quotedText,
 		content.quotedType, messageInfo.PushName, content.forwarded)
+	if len(content.pollOptions) > 0 {
+		c.listener.OnPoll(chatId, messageInfo.ID, strings.Join(content.pollOptions, pollSep), content.pollMulti)
+	}
 	if len(content.thumb) > 0 {
 		c.listener.OnThumbnail(chatId, messageInfo.ID, content.thumb)
+	}
+	if messageInfo.Chat.Server == types.NewsletterServer && messageInfo.ServerID != 0 {
+		c.listener.OnServerId(chatId, messageInfo.ID, int64(messageInfo.ServerID))
 	}
 }
 
@@ -3032,6 +3056,102 @@ type msgContent struct {
 	forwarded  bool
 	latitude   float64
 	longitude  float64
+	pollOptions []string
+	pollMulti   bool
+}
+
+const pollSep = "\x1e"
+
+func pollCreationOf(msg *waE2E.Message) *waE2E.PollCreationMessage {
+	for _, p := range []*waE2E.PollCreationMessage{
+		msg.GetPollCreationMessage(), msg.GetPollCreationMessageV2(),
+		msg.GetPollCreationMessageV3(), msg.GetPollCreationMessageV5(),
+		msg.GetPollCreationMessageV6(), msg.GetPollCreationMessageV4().GetMessage().GetPollCreationMessage(),
+	} {
+		if p != nil {
+			return p
+		}
+	}
+	return nil
+}
+
+func pollHashes(hashes [][]byte) string {
+	out := make([]string, 0, len(hashes))
+	for _, h := range hashes {
+		out = append(out, "h"+hex.EncodeToString(h))
+	}
+	return strings.Join(out, ",")
+}
+
+func handlePollVote(c *conn, info types.MessageInfo, msg *waE2E.Message) {
+	key := msg.GetPollUpdateMessage().GetPollCreationMessageKey()
+	if key.GetID() == "" {
+		return
+	}
+	vote, err := c.getClient().DecryptPollVote(context.TODO(), &events.Message{Info: info, Message: msg})
+	if err != nil {
+		c.log(LogDebug, fmt.Sprintf("poll vote decrypt error %v", err))
+		return
+	}
+	chatId := getChatId(c.getClient(), &info.Chat, &info.Sender)
+	c.listener.OnPollVote(chatId, key.GetID(), reactionUserId(c, info.Sender),
+		pollHashes(vote.GetSelectedOptions()), info.Timestamp.Unix())
+}
+
+func SendPoll(connId int, chatId string, msgId string, question string, options string, multi bool) string {
+	c := getConn(connId)
+	if c == nil {
+		return ""
+	}
+	chatJid, err := types.ParseJID(chatId)
+	if err != nil {
+		return ""
+	}
+	names := strings.Split(options, pollSep)
+	selectable := 1
+	if multi {
+		selectable = 0
+	}
+	return sendWithEcho(c, chatJid, msgId, c.getClient().BuildPollCreation(question, names, selectable), "send poll")
+}
+
+func VotePoll(connId int, chatId string, pollId string, pollSenderId string, pollFromMe bool, options string) bool {
+	c := getConn(connId)
+	if c == nil {
+		return false
+	}
+	client := c.getClient()
+	chatJid, err := types.ParseJID(chatId)
+	if err != nil || client.Store.ID == nil {
+		return false
+	}
+	sender := chatJid
+	if pollFromMe {
+		sender = client.Store.ID.ToNonAD()
+	} else if pollSenderId != "" {
+		if s, err := types.ParseJID(pollSenderId); err == nil {
+			sender = s
+		}
+	}
+	info := &types.MessageInfo{
+		MessageSource: types.MessageSource{Chat: chatJid, Sender: sender, IsFromMe: pollFromMe,
+			IsGroup: chatJid.Server == types.GroupServer},
+		ID: pollId,
+	}
+	names := []string{}
+	if options != "" {
+		names = strings.Split(options, pollSep)
+	}
+	vote, err := client.BuildPollVote(context.TODO(), info, names)
+	if err != nil {
+		c.log(LogWarning, fmt.Sprintf("poll vote build error %v", err))
+		return false
+	}
+	if _, err := client.SendMessage(context.Background(), chatJid, vote); err != nil {
+		c.log(LogWarning, fmt.Sprintf("poll vote send error %v", err))
+		return false
+	}
+	return true
 }
 
 func extractQuote(ci *waE2E.ContextInfo) (id string, text string, msgType string) {
@@ -3197,17 +3317,19 @@ func getMessageContent(msg *waE2E.Message, ownSend bool) (msgContent, bool) {
 		m.latitude, m.longitude = loc.GetDegreesLatitude(), loc.GetDegreesLongitude()
 		return m, true
 	}
-	if msg.GetPollCreationMessage() != nil || msg.GetPollCreationMessageV2() != nil ||
-		msg.GetPollCreationMessageV3() != nil {
-		return msgContent{msgType: "poll"}, true
+	if poll := pollCreationOf(msg); poll != nil {
+		m := fromContext(poll.GetContextInfo())
+		m.msgType, m.text = "poll", poll.GetName()
+		for _, o := range poll.GetOptions() {
+			m.pollOptions = append(m.pollOptions, o.GetOptionName())
+		}
+		m.pollMulti = poll.GetSelectableOptionsCount() != 1
+		return m, true
 	}
 	if live := msg.GetLiveLocationMessage(); live != nil {
 		m := fromContext(live.GetContextInfo())
 		m.msgType = "livelocation"
 		return m, true
-	}
-	if msg.GetPollUpdateMessage() != nil {
-		return msgContent{msgType: "pollvote"}, true
 	}
 	if msg.GetEventMessage() != nil {
 		return msgContent{msgType: "event"}, true
@@ -3315,4 +3437,28 @@ func parseWebMessageInfo(selfJid types.JID, chatJid types.JID, webMsg *waWeb.Web
 		return nil
 	}
 	return &info
+}
+
+func SendStickerMessage(connId int, chatId string, msgId string, filePath string, width int, height int, animated bool, quotedId string, quotedText string, quotedSender string) string {
+	c := getConn(connId)
+	if c == nil {
+		return ""
+	}
+	return sendMedia(c, chatId, msgId, filePath, "sticker", whatsmeow.MediaImage,
+		func(uploaded whatsmeow.UploadResponse) (*waE2E.Message, string) {
+			sticker := &waE2E.StickerMessage{
+				URL:           proto.String(uploaded.URL),
+				DirectPath:    proto.String(uploaded.DirectPath),
+				MediaKey:      uploaded.MediaKey,
+				Mimetype:      proto.String("image/webp"),
+				FileEncSHA256: uploaded.FileEncSHA256,
+				FileSHA256:    uploaded.FileSHA256,
+				FileLength:    proto.Uint64(uploaded.FileLength),
+				Width:         proto.Uint32(uint32(width)),
+				Height:        proto.Uint32(uint32(height)),
+				IsAnimated:    proto.Bool(animated),
+				ContextInfo:   buildQuoteContext(quotedId, quotedText, quotedSender),
+			}
+			return &waE2E.Message{StickerMessage: sticker}, ".webp"
+		})
 }

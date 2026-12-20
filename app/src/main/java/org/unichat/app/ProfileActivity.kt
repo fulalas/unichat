@@ -144,20 +144,6 @@ class ProfileActivity : BaseActivity() {
         }
     }
 
-    private fun editDialog(titleRes: Int, input: EditText, onOk: () -> Unit) {
-        val pad = (24 * resources.displayMetrics.density).toInt()
-        val container = android.widget.FrameLayout(this).apply {
-            setPadding(pad, pad / 2, pad, 0)
-            addView(input)
-        }
-        AlertDialog.Builder(this)
-            .setTitle(titleRes)
-            .setView(container)
-            .setPositiveButton(android.R.string.ok) { _, _ -> onOk() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
     private fun applyAbout(text: String) {
         account.setAbout(text) { ok -> onAboutApplied(text, ok) }
     }
@@ -202,41 +188,39 @@ class ProfileActivity : BaseActivity() {
             }
         }
     }
+}
 
-    private fun prepareAvatar(uri: Uri): File? {
-        return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, AVATAR_PX)
-            }
-            val src = contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, opts) }
-                ?: return null
-            val side = min(src.width, src.height)
-            val cropped = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
-            val scaled = Bitmap.createScaledBitmap(cropped, AVATAR_PX, AVATAR_PX, true)
-            val out = stagingFile("avatar", "photo.jpg")
-            val encoded = out.outputStream().use {
-                scaled.compress(Bitmap.CompressFormat.JPEG, 90, it)
-            }
-            if (!encoded) {
-                out.delete()
-                return null
-            }
-            out
-        } catch (e: Throwable) {
-            null
+private const val AVATAR_PX = 640
+
+internal fun android.content.Context.prepareAvatar(uri: Uri): File? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, AVATAR_PX)
         }
+        val src = contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, opts) }
+            ?: return null
+        val side = min(src.width, src.height)
+        val cropped = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+        val scaled = Bitmap.createScaledBitmap(cropped, AVATAR_PX, AVATAR_PX, true)
+        val out = stagingFile("avatar", "photo.jpg")
+        val encoded = out.outputStream().use {
+            scaled.compress(Bitmap.CompressFormat.JPEG, 90, it)
+        }
+        if (!encoded) {
+            out.delete()
+            return null
+        }
+        out
+    } catch (e: Throwable) {
+        null
     }
+}
 
-    private fun sampleSizeFor(w: Int, h: Int, target: Int): Int {
-        var s = 1
-        while (w / (s * 2) >= target && h / (s * 2) >= target) s *= 2
-        return s
-    }
-
-    companion object {
-        private const val AVATAR_PX = 640
-    }
+internal fun sampleSizeFor(w: Int, h: Int, target: Int): Int {
+    var s = 1
+    while (w / (s * 2) >= target && h / (s * 2) >= target) s *= 2
+    return s
 }

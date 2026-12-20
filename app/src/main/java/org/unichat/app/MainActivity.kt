@@ -30,6 +30,8 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
         private const val M_DELETE = 11
         private const val M_OPEN_OTHER = 12
         private const val M_LEAVE = 13
+        private const val M_NEW_GROUP = 40
+        private const val M_CHANNELS = 41
     }
 
     private lateinit var chatList: RecyclerView
@@ -182,7 +184,8 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
 
     private fun reload() {
         io.execute {
-            val chats = Bridge.visibleChats()
+            val showChannels = Prefs.showChannels(this)
+            val chats = Bridge.visibleChats().filter { showChannels || !isNewsletterId(it.id) }
             runOnUiThread {
                 allChats = chats
                 applyFilter()
@@ -421,8 +424,13 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
         })
         searchItem.actionView = searchView
 
+        menu.add(0, M_NEW_GROUP, 1, R.string.new_group)
         menu.add(0, M_PROFILE, 1, R.string.profile)
         menu.add(0, M_PRIVACY, 2, R.string.privacy)
+        menu.add(0, M_CHANNELS, 3, R.string.show_channels).apply {
+            isCheckable = true
+            isChecked = Prefs.showChannels(this@MainActivity)
+        }
         menu.add(0, M_THEME, 3, R.string.theme)
         menu.add(0, M_FONT, 4, R.string.font_size)
         menu.add(0, M_ACCOUNTS, 5, R.string.manage_accounts)
@@ -434,6 +442,14 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             M_THEME -> { showThemeDialog(); return true }
+            M_NEW_GROUP -> { startNewGroup(); return true }
+            M_CHANNELS -> {
+                val show = !Prefs.showChannels(this)
+                Prefs.setShowChannels(this, show)
+                item.isChecked = show
+                reload()
+                return true
+            }
             M_FONT -> { showFontSizeDialog(); return true }
             M_ABOUT -> { showAboutDialog(); return true }
             M_PRIVACY -> {

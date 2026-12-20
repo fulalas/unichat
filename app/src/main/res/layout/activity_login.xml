@@ -42,10 +42,17 @@
                 android:textSize="14sp"
                 android:layout_marginTop="12dp" />
 
+            <CheckBox
+                android:id="@+id/fullHistory"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/full_sync_on_link" />
+
             <FrameLayout
                 android:layout_width="264dp"
                 android:layout_height="264dp"
-                android:layout_marginTop="24dp">
+                android:layout_marginTop="16dp">
 
                 <ImageView
                     android:id="@+id/qrImage"

@@ -11,6 +11,7 @@ object Prefs {
     private const val KEY_TG_SELF = "tg_self_id"
     private const val KEY_COMPLETE = "hist_done_"
     private const val KEY_DRAFT = "draft_"
+    private const val KEY_TG_SEND_PERMS = "tg_send_perms_"
     private const val KEY_PROTO_ENABLED = "proto_enabled_"
     private const val KEY_SG_DISCOVERABLE = "sg_discoverable"
     private const val KEY_SG_READ_RECEIPTS = "sg_read_receipts"
@@ -49,7 +50,7 @@ object Prefs {
         val p = prefs(ctx)
         val e = p.edit()
         for (key in p.all.keys) {
-            for (prefix in arrayOf(KEY_COMPLETE, KEY_DRAFT)) {
+            for (prefix in arrayOf(KEY_COMPLETE, KEY_DRAFT, KEY_TG_SEND_PERMS)) {
                 if (key.startsWith(prefix) && matches(key.removePrefix(prefix))) e.remove(key)
             }
         }
@@ -70,6 +71,23 @@ object Prefs {
 
     fun setTgSelfId(ctx: Context, id: Long) =
         prefs(ctx).edit().putLong(KEY_TG_SELF, id).apply()
+
+    fun fullSynced(ctx: Context, proto: String): Set<String> =
+        prefs(ctx).getStringSet("full_synced_$proto", null).orEmpty()
+
+    fun setFullSynced(ctx: Context, proto: String, chatIds: Set<String>) =
+        prefs(ctx).edit().putStringSet("full_synced_$proto", chatIds.toSet()).apply()
+
+    fun tgSendPerms(ctx: Context, chatId: String): String? =
+        prefs(ctx).getString(KEY_TG_SEND_PERMS + chatId, null)
+
+    fun setTgSendPerms(ctx: Context, chatId: String, json: String) =
+        prefs(ctx).edit().putString(KEY_TG_SEND_PERMS + chatId, json).apply()
+
+    fun showChannels(ctx: Context): Boolean = prefs(ctx).getBoolean("show_channels", true)
+
+    fun setShowChannels(ctx: Context, show: Boolean) =
+        prefs(ctx).edit().putBoolean("show_channels", show).apply()
 
     fun protoEnabled(ctx: Context, proto: String): Boolean =
         prefs(ctx).getBoolean(KEY_PROTO_ENABLED + proto, true)

@@ -30,6 +30,7 @@ class AccountsActivity : BaseActivity(), Bridge.UiListener {
         render()
     }
 
+
     private val rows = HashMap<String, View>()
 
     private fun render() {
@@ -74,6 +75,9 @@ class AccountsActivity : BaseActivity(), Bridge.UiListener {
                 getString(R.string.signal_restore_contacts)
             }
             state.text = "${state.text} · $hint"
+        } else if (linked && Bridge.canSyncAllHistory(proto)) {
+            row.setOnClickListener { showHistoryDialog(proto) }
+            if (FullSync.runningProto == proto) state.text = "${state.text} · ${syncProgressText()}"
         } else {
             row.setOnClickListener(null)
             row.isClickable = false
@@ -87,6 +91,24 @@ class AccountsActivity : BaseActivity(), Bridge.UiListener {
         toggle.setOnCheckedChangeListener(null)
         toggle.isChecked = enabled
         toggle.setOnCheckedChangeListener { _, checked -> setEnabled(proto, checked) }
+    }
+
+    private fun showHistoryDialog(proto: String) {
+        val running = FullSync.runningProto
+        val builder = AlertDialog.Builder(this).setTitle(R.string.full_sync_title)
+        when {
+            running == proto -> builder
+                .setMessage(syncProgressText())
+                .setPositiveButton(R.string.full_sync_stop) { _, _ -> FullSync.stop(); refreshRow(proto) }
+            running != null -> builder.setMessage(R.string.full_sync_busy)
+            else -> builder
+                .setMessage(R.string.full_sync_body)
+                .setPositiveButton(R.string.full_sync_start) { _, _ ->
+                    FullSync.start(this, proto)
+                    refreshRow(proto)
+                }
+        }
+        builder.setNegativeButton(android.R.string.cancel, null).show()
     }
 
     private fun refreshRow(proto: String) {
@@ -123,6 +145,10 @@ class AccountsActivity : BaseActivity(), Bridge.UiListener {
 
 
     override fun onAccountState(proto: String, state: String) = refreshRow(proto)
+
+    override fun onFullSyncProgress(proto: String) = refreshRow(proto)
+
+    private fun syncProgressText() = getString(R.string.full_sync_progress, FullSync.done, FullSync.total)
 
 
     override fun onDestroy() {

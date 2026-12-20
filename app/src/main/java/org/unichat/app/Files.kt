@@ -11,7 +11,10 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 
-val STAGING_PREFIXES = listOf("attach", "share", "rec", "avatar")
+val STAGING_PREFIXES = listOf("attach", "share", "rec", "avatar", "sticker")
+
+fun sha256Hex(bytes: ByteArray): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
 private val UNSAFE_FILE_CHARS = Regex("[^A-Za-z0-9._-]")
 

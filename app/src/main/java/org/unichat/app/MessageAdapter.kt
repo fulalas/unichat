@@ -50,6 +50,8 @@ class MessageAdapter(
     private val onLinkPreviewClick: (String) -> Unit = {},
     private val onSelectionChanged: () -> Unit = {},
     private val onDragArm: () -> Unit = {},
+    private val onPollPick: (MessageRow, Poll, Int) -> Unit = { _, _, _ -> },
+    private val onLinkTap: (String) -> Boolean = { false },
 ) : RecyclerView.Adapter<MessageAdapter.Holder>(), DragSelectAdapter {
 
     companion object {
@@ -381,6 +383,7 @@ class MessageAdapter(
         val linkImage: ImageView = view.findViewById(R.id.linkImage)
         val reactionPill: TextView = view.findViewById(R.id.reactionPill)
         val sendFailedBadge: ImageView = view.findViewById(R.id.sendFailedBadge)
+        val pollBox: LinearLayout = view.findViewById(R.id.pollBox)
         var flashFade: Runnable? = null
         var current: MessageRow? = null
         internal val linkMovement = LinkPressMovement()
@@ -498,6 +501,7 @@ class MessageAdapter(
             true
         }
         holder.linkMovement.selectionActive = { selectionMode }
+        holder.linkMovement.interceptLink = onLinkTap
         holder.itemView.setOnClickListener(openActions)
         holder.itemView.setOnLongClickListener(longPress)
         holder.bubble.setOnClickListener(routeByType)
@@ -817,6 +821,7 @@ class MessageAdapter(
         holder.fileRow.visibility = View.GONE
         holder.contactActions.visibility = View.GONE
         holder.contactCard.visibility = View.GONE
+        holder.pollBox.visibility = View.GONE
         holder.text.visibility = View.VISIBLE
         holder.text.textSize = 15f
         val density = ctx.resources.displayMetrics.density
@@ -918,9 +923,14 @@ class MessageAdapter(
                     holder.contactActions.visibility = View.VISIBLE
                 }
             }
+            "poll" -> {
+                val poll = msg.pollData
+                holder.text.text = highlighted(ctx, previewLabel(ctx, "poll", msg.text, emoji = true))
+                if (poll != null) bindPoll(holder, msg, poll)
+            }
             in LABEL_ONLY_TYPES -> holder.text.text =
                 previewLabel(ctx, msg.msgType, "", emoji = true)
-            "removed" -> holder.text.text = previewLabel(ctx, msg.msgType, msg.text, emoji = true)
+            in TEXT_EVENT_TYPES -> holder.text.text = previewLabel(ctx, msg.msgType, msg.text, emoji = true)
             else -> {
                 holder.text.text = highlighted(ctx, msg.text)
                 val emojiCount =
@@ -947,6 +957,72 @@ class MessageAdapter(
             }
         }
         bindLinkPreview(holder, msg, linkable)
+    }
+
+    private fun bindPoll(holder: Holder, msg: MessageRow, poll: Poll) {
+        val ctx = holder.itemView.context
+        val box = holder.pollBox
+        box.visibility = View.VISIBLE
+        val density = ctx.resources.displayMetrics.density
+        val width = holder.text.maxWidth - (8 * density).toInt()
+        val mine = poll.chosenBy(Bridge.selfIdOf(msg.chatId))
+        val tally = poll.tally()
+        val top = tally.maxOrNull()?.coerceAtLeast(1) ?: 1
+        val rows = poll.options.size + 1
+        if (box.childCount != rows) {
+            box.removeAllViews()
+            repeat(rows - 1) { box.addView(pollRow(ctx, density)) }
+            box.addView(TextView(ctx).apply {
+                textSize = 12f
+                setTextColor(ctx.getColor(R.color.text_secondary))
+                setPadding(0, (4 * density).toInt(), 0, 0)
+            })
+        }
+        for ((i, option) in poll.options.withIndex()) {
+            val row = box.getChildAt(i) as LinearLayout
+            val label = row.getChildAt(0) as TextView
+            val bar = row.getChildAt(1) as android.widget.ProgressBar
+            val picked = i in mine
+            val mark = when {
+                poll.multi -> if (picked) "☑" else "☐"
+                else -> if (picked) "◉" else "○"
+            }
+            label.text = "$mark  ${option.replace('\n', ' ')}  ·  ${tally[i]}"
+            label.maxWidth = width
+            row.minimumWidth = width.coerceAtMost((220 * density).toInt())
+            bar.max = top
+            bar.progress = tally[i]
+            row.isEnabled = !poll.closed
+            row.setOnClickListener {
+                val m = holder.current ?: return@setOnClickListener
+                if (selectionMode) toggleSelection(m) else onPollPick(m, poll, i)
+            }
+            row.setOnLongClickListener {
+                holder.current?.let { startSelection(it); onDragArm() }
+                true
+            }
+        }
+        val voters = poll.voters()
+        val footer = box.getChildAt(rows - 1) as TextView
+        val count = ctx.resources.getQuantityString(R.plurals.poll_votes, voters, voters)
+        footer.text = if (poll.closed) ctx.getString(R.string.poll_closed_footer, count) else count
+    }
+
+    private fun pollRow(ctx: android.content.Context, density: Float): LinearLayout {
+        val row = LinearLayout(ctx)
+        row.orientation = LinearLayout.VERTICAL
+        val pad = (4 * density).toInt()
+        row.setPadding(0, pad, 0, pad)
+        val label = TextView(ctx)
+        label.textSize = 15f
+        label.setTextColor(ctx.getColor(R.color.text_primary))
+        row.addView(label)
+        val bar = android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal)
+        bar.progressTintList = android.content.res.ColorStateList.valueOf(ctx.themeColor(R.attr.chatAccent))
+        row.addView(bar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, (4 * density).toInt()
+        ).apply { topMargin = (3 * density).toInt() })
+        return row
     }
 
     private fun bindLinkPreview(holder: Holder, msg: MessageRow, linkable: Boolean) {
@@ -1027,6 +1103,7 @@ internal class LinkPressMovement : android.text.method.LinkMovementMethod() {
     var consumeUp = false
     var openedLink = false
     var selectionActive: () -> Boolean = { false }
+    var interceptLink: (String) -> Boolean = { false }
 
     private fun linkAt(
         widget: TextView, buffer: Spannable, event: android.view.MotionEvent,
@@ -1064,7 +1141,7 @@ internal class LinkPressMovement : android.text.method.LinkMovementMethod() {
                 if (eat) return true
                 if (link != null && linkAt(widget, buffer, event) === link) {
                     openedLink = true
-                    link.onClick(widget)
+                    if (!interceptLink(link.url)) link.onClick(widget)
                     return true
                 }
             }

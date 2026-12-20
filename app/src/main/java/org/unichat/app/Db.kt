@@ -51,7 +51,17 @@ data class MessageRow(
     val longitude: Double = 0.0,
     val captionLocked: Boolean = false,
     val rowId: Long = 0,
-)
+    val poll: String = "",
+    val pollVotes: String = "",
+) {
+    val pollData: Poll? by lazy { if (poll.isEmpty()) null else Poll.parse(poll, pollVotes) }
+}
+
+fun isCountReactor(senderId: String): Boolean =
+    senderId.startsWith(COUNT_REACTOR) || senderId.startsWith(Tg.ANON_REACTOR_PREFIX)
+
+fun MessageRow.isLabelOnly(): Boolean =
+    msgType in LABEL_ONLY_TYPES && text.isBlank() || msgType == "poll" && pollData == null
 
 val MESSAGE_ORDER: Comparator<MessageRow> =
     compareBy({ it.timeSent }, { it.id.toLongOrNull() ?: 0L })
@@ -92,9 +102,11 @@ fun previewLabel(
         "document" -> labeled("📎", R.string.document_label)
         "contact" -> labeled("👤", R.string.contact_label,
             text.lineSequence().firstOrNull().orEmpty())
-        "removed" -> {
-            val label = ctx.getString(R.string.removed_members, text)
-            if (emoji) "🚪 $label" else label
+        "poll" -> labeled("📊", R.string.poll_label)
+        in TEXT_EVENT_TYPES -> {
+            val (icon, labelRes) = TEXT_EVENT_TYPES.getValue(msgType)
+            val label = ctx.getString(labelRes, text)
+            if (emoji && icon.isNotEmpty()) "$icon $label" else label
         }
         in LABEL_ONLY_TYPES -> {
             val (icon, labelRes) = LABEL_ONLY_TYPES.getValue(msgType)
@@ -119,16 +131,27 @@ val LABEL_ONLY_TYPES: Map<String, Pair<String, Int>> = mapOf(
     "viewonce" to ("🔒" to R.string.view_once_label),
     UNDECRYPTABLE_TYPE to ("⏳" to R.string.undecryptable_label),
     "contact" to ("👤" to R.string.contact_label),
-    "poll" to ("📊" to R.string.poll_label),
-    "pollvote" to ("🗳" to R.string.poll_vote_label),
     "event" to ("📅" to R.string.event_label),
     "groupinvite" to ("👥" to R.string.group_invite_label),
     "livelocation" to ("📍" to R.string.live_location_label),
     "call" to ("📞" to R.string.call_label),
     "left" to ("🚪" to R.string.left_group_label),
+    "joined" to ("👋" to R.string.joined_group_label),
 )
 
-val MEMBER_EVENT_TYPES = setOf("left", "removed")
+val TEXT_EVENT_TYPES: Map<String, Pair<String, Int>> = mapOf(
+    "removed" to ("🚪" to R.string.removed_members),
+    "added" to ("➕" to R.string.added_members),
+    "promoted" to ("⭐" to R.string.promoted_members),
+    "demoted" to ("" to R.string.demoted_members),
+    "renamed" to ("✏️" to R.string.renamed_group),
+)
+
+const val COUNT_REACTOR = "count:"
+
+val MEMBER_EVENT_TYPES = setOf("left", "removed", "added", "promoted", "demoted")
+
+val SYSTEM_TYPES = MEMBER_EVENT_TYPES + setOf("joined", "renamed")
 
 fun reactionPreview(
     ctx: Context, emoji: String?, who: String, msgType: String, msgText: String,
@@ -141,7 +164,7 @@ fun reactionPreview(
     else ctx.getString(R.string.reacted_to, who, shown, quoted)
 }
 
-class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
+class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
 
     private val ctx: Context = context.applicationContext
 
@@ -168,12 +191,34 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
                 "emoji TEXT NOT NULL, reacted_at INTEGER NOT NULL DEFAULT 0," +
                 "PRIMARY KEY(chat_id, msg_id, sender_id))"
 
+        private const val CREATE_POLLS =
+            "CREATE TABLE IF NOT EXISTS polls(" +
+                "chat_id TEXT NOT NULL, msg_id TEXT NOT NULL, closed INTEGER NOT NULL DEFAULT 0," +
+                "counts TEXT NOT NULL DEFAULT ''," +
+                "PRIMARY KEY(chat_id, msg_id))"
+
+        private const val CREATE_POLL_VOTES =
+            "CREATE TABLE IF NOT EXISTS poll_votes(" +
+                "chat_id TEXT NOT NULL, msg_id TEXT NOT NULL, voter_id TEXT NOT NULL," +
+                "choices TEXT NOT NULL, voted_at INTEGER NOT NULL DEFAULT 0," +
+                "PRIMARY KEY(chat_id, msg_id, voter_id))"
+
+        private val MESSAGE_SIDE_TABLES = listOf("reactions", "polls", "poll_votes")
+
+        private const val CREATE_STICKERS =
+            "CREATE TABLE IF NOT EXISTS stickers(" +
+                "path TEXT PRIMARY KEY, added_at INTEGER NOT NULL DEFAULT 0," +
+                "last_used INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0)"
+
         private const val CREATE_UNREAD_INDEX =
             "CREATE INDEX idx_msg_unread ON messages(chat_id) WHERE from_me=0 AND is_read=0"
 
         private const val CREATE_UNREAD_OUT_INDEX =
             "CREATE INDEX IF NOT EXISTS idx_msg_unread_out ON messages(chat_id) " +
                 "WHERE from_me=1 AND is_read=0"
+
+        private const val CREATE_SERVER_ID_INDEX =
+            "CREATE INDEX IF NOT EXISTS idx_msg_server ON messages(chat_id, server_id) WHERE server_id>0"
 
         private const val CREATE_TIME_INDEX =
             "CREATE INDEX IF NOT EXISTS idx_msg_time ON messages(chat_id, time_sent)"
@@ -267,6 +312,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
                 "latitude REAL NOT NULL DEFAULT 0, longitude REAL NOT NULL DEFAULT 0," +
                 "caption_locked INTEGER NOT NULL DEFAULT 0," +
                 "edit_time INTEGER NOT NULL DEFAULT 0," +
+                "server_id INTEGER NOT NULL DEFAULT 0," +
+                "poll_options TEXT NOT NULL DEFAULT '', poll_multi INTEGER NOT NULL DEFAULT 0," +
                 "PRIMARY KEY(chat_id, id))"
         )
         db.execSQL(CREATE_SCROLL)
@@ -283,6 +330,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
         db.execSQL(CREATE_PLACEHOLDER_INDEX)
         db.execSQL(CREATE_EMPTY_CONTACT_INDEX)
         db.execSQL(CREATE_LINK_PREVIEWS)
+        db.execSQL(CREATE_POLLS)
+        db.execSQL(CREATE_POLL_VOTES)
+        db.execSQL(CREATE_STICKERS)
+        db.execSQL(CREATE_SERVER_ID_INDEX)
     }
 
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -290,6 +341,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
         db.execSQL("DROP TABLE IF EXISTS deleted_chats")
         db.execSQL("DROP TABLE IF EXISTS revoked_messages")
         db.execSQL("DROP TABLE IF EXISTS reactions")
+        db.execSQL("DROP TABLE IF EXISTS polls")
+        db.execSQL("DROP TABLE IF EXISTS poll_votes")
+        db.execSQL("DROP TABLE IF EXISTS stickers")
         db.execSQL("DROP TABLE IF EXISTS messages")
         db.execSQL("DROP TABLE IF EXISTS chats")
         db.execSQL("DROP TABLE IF EXISTS contacts")
@@ -457,6 +511,43 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
         if (oldVersion < 44) {
             db.addColumnIfMissing("reactions", "reacted_at", "INTEGER NOT NULL DEFAULT 0")
         }
+        if (oldVersion < 45) {
+            db.execSQL(CREATE_POLLS)
+            db.execSQL(CREATE_POLL_VOTES)
+            db.execSQL("DELETE FROM messages WHERE msg_type='pollvote'")
+        }
+        if (oldVersion < 46) {
+            db.execSQL(CREATE_STICKERS)
+        }
+        if (oldVersion < 47) {
+            db.addColumnIfMissing("messages", "server_id", "INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 48) {
+            db.execSQL(CREATE_SERVER_ID_INDEX)
+        }
+        if (oldVersion < 49 && db.hasColumn("polls", "options")) {
+            db.execSQL("UPDATE polls SET options=replace(options, char(10), char(30))")
+        }
+        if (oldVersion < 50) {
+            db.addColumnIfMissing("messages", "poll_options", "TEXT NOT NULL DEFAULT ''")
+            db.addColumnIfMissing("messages", "poll_multi", "INTEGER NOT NULL DEFAULT 0")
+            if (db.hasColumn("polls", "options")) {
+                db.execSQL(
+                    "UPDATE messages SET poll_options=COALESCE((SELECT p.options FROM polls p " +
+                        "WHERE p.chat_id=messages.chat_id AND p.msg_id=messages.id), '')," +
+                        "poll_multi=COALESCE((SELECT p.multi FROM polls p " +
+                        "WHERE p.chat_id=messages.chat_id AND p.msg_id=messages.id), 0) " +
+                        "WHERE msg_type='poll'"
+                )
+                db.execSQL("ALTER TABLE polls RENAME TO polls_old")
+                db.execSQL(CREATE_POLLS)
+                db.execSQL(
+                    "INSERT INTO polls(chat_id, msg_id, closed, counts) " +
+                        "SELECT chat_id, msg_id, closed, counts FROM polls_old"
+                )
+                db.execSQL("DROP TABLE polls_old")
+            }
+        }
     }
 
     private fun <T> queryList(sql: String, args: Array<String>?, map: (Cursor) -> T): List<T> {
@@ -555,8 +646,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
             db.execSQL("DELETE FROM messages WHERE chat_id=?", arrayOf(fromId))
             db.execSQL("UPDATE OR IGNORE revoked_messages SET chat_id=? WHERE chat_id=?", arrayOf(toId, fromId))
             db.execSQL("DELETE FROM revoked_messages WHERE chat_id=?", arrayOf(fromId))
-            db.execSQL("UPDATE OR IGNORE reactions SET chat_id=? WHERE chat_id=?", arrayOf(toId, fromId))
-            db.execSQL("DELETE FROM reactions WHERE chat_id=?", arrayOf(fromId))
+            for (t in MESSAGE_SIDE_TABLES) {
+                db.execSQL("UPDATE OR IGNORE $t SET chat_id=? WHERE chat_id=?", arrayOf(toId, fromId))
+                db.execSQL("DELETE FROM $t WHERE chat_id=?", arrayOf(fromId))
+            }
             db.execSQL(
                 "UPDATE chats SET " +
                     "name=CASE WHEN name='' THEN (SELECT name FROM chats WHERE id=?) ELSE name END," +
@@ -664,7 +757,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
     fun deleteMessage(chatId: String, msgId: String) = writableDatabase.transact {
         Thumbs.discard(ctx, chatId, msgId)
         execSQL("DELETE FROM messages WHERE chat_id=? AND id=?", arrayOf(chatId, msgId))
-        execSQL("DELETE FROM reactions WHERE chat_id=? AND msg_id=?", arrayOf(chatId, msgId))
+        for (t in MESSAGE_SIDE_TABLES) {
+            execSQL("DELETE FROM $t WHERE chat_id=? AND msg_id=?", arrayOf(chatId, msgId))
+        }
         val newest = queryFirst(
             "SELECT max(time_sent) FROM messages WHERE chat_id=?", arrayOf(chatId)
         ) { it.getLong(0) } ?: 0
@@ -710,7 +805,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
             Thumbs.discardChat(ctx, chatId)
             writableDatabase.transact {
                 execSQL("DELETE FROM messages WHERE chat_id=?", arrayOf(chatId))
-                execSQL("DELETE FROM reactions WHERE chat_id=?", arrayOf(chatId))
+                for (t in MESSAGE_SIDE_TABLES) execSQL("DELETE FROM $t WHERE chat_id=?", arrayOf(chatId))
                 execSQL("DELETE FROM chats WHERE id=?", arrayOf(chatId))
                 execSQL(
                     "INSERT INTO deleted_chats(id, deleted_at) VALUES(?,?) " +
@@ -894,7 +989,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
             ctx, queryList("SELECT id FROM chats WHERE ${predicate("id")}", null) { it.getString(0) }
         )
         execSQL("DELETE FROM messages WHERE ${predicate("chat_id")}")
-        execSQL("DELETE FROM reactions WHERE ${predicate("chat_id")}")
+        for (t in MESSAGE_SIDE_TABLES) execSQL("DELETE FROM $t WHERE ${predicate("chat_id")}")
         execSQL("DELETE FROM chats WHERE ${predicate("id")}")
         execSQL("DELETE FROM contacts WHERE ${predicate("id")}")
         execSQL("DELETE FROM deleted_chats WHERE ${predicate("id")}")
@@ -1043,7 +1138,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
         )
     }
 
-    fun stageOutgoing(m: MessageRow) {
+    fun stageOutgoing(m: MessageRow, poll: Poll? = null) {
         deletedChats.remove(m.chatId)
         writableDatabase.transact {
             execSQL("DELETE FROM deleted_chats WHERE id=?", arrayOf(m.chatId))
@@ -1051,12 +1146,13 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
             execSQL(
                 "REPLACE INTO messages(chat_id, id, sender_id, text, from_me, time_sent, is_read, " +
                     "msg_type, file_id, file_path, file_status, file_size, quoted_id, quoted_text, quoted_type, " +
-                    "latitude, longitude, send_pending, time_pinned) " +
-                    "VALUES(?,?,?,?,1,?,0,?,'',?,?,?,?,?,?,?,?,1,1)",
+                    "latitude, longitude, send_pending, time_pinned, poll_options, poll_multi) " +
+                    "VALUES(?,?,?,?,1,?,0,?,'',?,?,?,?,?,?,?,?,1,1,?,?)",
                 arrayOf<Any?>(
                     m.chatId, m.id, m.senderId, m.text, m.timeSent, m.msgType, m.filePath,
                     m.fileStatus, m.fileSize, m.quotedId, m.quotedText, m.quotedType,
-                    m.latitude, m.longitude
+                    m.latitude, m.longitude,
+                    poll?.options?.joinToString(Poll.SEP).orEmpty(), if (poll?.multi == true) 1 else 0,
                 )
             )
         }
@@ -1101,6 +1197,13 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
             }
             execSQL("DELETE FROM messages WHERE chat_id=? AND id=?", arrayOf(chatId, oldId))
             execSQL("DELETE FROM reactions WHERE chat_id=? AND msg_id=?", arrayOf(chatId, oldId))
+            for (t in listOf("polls", "poll_votes")) {
+                execSQL(
+                    "UPDATE OR IGNORE $t SET msg_id=? WHERE chat_id=? AND msg_id=?",
+                    arrayOf(newId, chatId, oldId)
+                )
+                execSQL("DELETE FROM $t WHERE chat_id=? AND msg_id=?", arrayOf(chatId, oldId))
+            }
             if (slot != null) {
                 execSQL(
                     "UPDATE OR IGNORE messages SET rowid=?, time_sent=?, time_pinned=1," +
@@ -1120,10 +1223,12 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
         execSQL(
             "UPDATE messages SET id=? WHERE chat_id=? AND id=?", arrayOf(newId, chatId, oldId)
         )
-        execSQL(
-            "UPDATE reactions SET msg_id=? WHERE chat_id=? AND msg_id=?",
-            arrayOf(newId, chatId, oldId)
-        )
+        for (t in MESSAGE_SIDE_TABLES) {
+            execSQL(
+                "UPDATE OR IGNORE $t SET msg_id=? WHERE chat_id=? AND msg_id=?",
+                arrayOf(newId, chatId, oldId)
+            )
+        }
         repointQuotes(chatId, oldId, newId)
     }
 
@@ -1209,7 +1314,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
         chatId: String, chatName: String, isGroup: Boolean, senderId: String?,
         names: Lazy<Map<String, String>>,
     ): String = when {
-        senderId.isNullOrEmpty() || senderId.startsWith(Tg.ANON_REACTOR_PREFIX) -> ""
+        senderId.isNullOrEmpty() || isCountReactor(senderId) -> ""
         !isGroup && !isSelf(chatId, senderId) -> chatName
         else -> reactorLabel(chatId, names.value, senderId)
     }
@@ -1239,7 +1344,14 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
             "latitude, longitude, send_failed, send_pending, caption_locked," +
             "EXISTS(SELECT 1 FROM revoked_messages v WHERE v.chat_id=$src.chat_id AND v.id=$src.id) AS deleted," +
             "(SELECT GROUP_CONCAT(emoji) FROM reactions r " +
-            "WHERE r.chat_id=$src.chat_id AND r.msg_id=$src.id) AS reactions "
+            "WHERE r.chat_id=$src.chat_id AND r.msg_id=$src.id) AS reactions," +
+            "CASE WHEN $src.msg_type='poll' AND $src.poll_options!='' THEN $src.poll_multi || char(1) || " +
+            "COALESCE((SELECT p.closed || char(1) || p.counts FROM polls p " +
+            "WHERE p.chat_id=$src.chat_id AND p.msg_id=$src.id), '0' || char(1)) || char(1) || " +
+            "$src.poll_options END AS poll," +
+            "CASE WHEN $src.msg_type='poll' THEN (SELECT GROUP_CONCAT(" +
+            "pv.voter_id || char(2) || pv.choices, char(3)) FROM poll_votes pv " +
+            "WHERE pv.chat_id=$src.chat_id AND pv.msg_id=$src.id) END AS poll_votes "
 
     private fun fullMessage(chatId: String, it: Cursor) = MessageRow(
         rowId = it.getLong(0),
@@ -1258,8 +1370,135 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
         sendPending = it.getInt(23) != 0,
         captionLocked = it.getInt(24) != 0,
         deleted = it.getInt(25) != 0,
-        reactions = it.getString(26) ?: ""
+        reactions = it.getString(26) ?: "",
+        poll = it.getString(27) ?: "",
+        pollVotes = it.getString(28) ?: "",
     )
+
+    fun setServerId(chatId: String, msgId: String, serverId: Long) = writableDatabase.execSQL(
+        "UPDATE messages SET server_id=? WHERE chat_id=? AND id=? AND server_id!=?",
+        arrayOf<Any>(serverId, chatId, msgId, serverId)
+    )
+
+    fun messageIdByServerId(chatId: String, serverId: Long): String? = queryFirst(
+        "SELECT id FROM messages WHERE chat_id=? AND server_id=? LIMIT 1",
+        arrayOf(chatId, serverId.toString())
+    ) { it.getString(0) }
+
+    fun serverIdOf(chatId: String, msgId: String): Long = queryFirst(
+        "SELECT server_id FROM messages WHERE chat_id=? AND id=?", arrayOf(chatId, msgId)
+    ) { it.getLong(0) } ?: 0L
+
+    fun oldestServerId(chatId: String): Long = queryFirst(
+        "SELECT MIN(server_id) FROM messages WHERE chat_id=? AND server_id>0", arrayOf(chatId)
+    ) { it.getLong(0) } ?: 0L
+
+    fun replaceCountReactions(chatId: String, msgId: String, counts: List<Pair<String, Int>>): Boolean =
+        writableDatabase.let { w ->
+            val before = queryList(
+                "SELECT sender_id, emoji FROM reactions WHERE chat_id=? AND msg_id=? AND sender_id LIKE '$COUNT_REACTOR%'",
+                arrayOf(chatId, msgId)
+            ) { it.getString(0) to it.getString(1) }.toSet()
+            val after = counts.map { (emoji, n) -> "$COUNT_REACTOR$emoji" to if (n > 1) "$emoji$n" else emoji }.toSet()
+            if (before == after) return@let false
+            w.transact {
+                execSQL(
+                    "DELETE FROM reactions WHERE chat_id=? AND msg_id=? AND sender_id LIKE '$COUNT_REACTOR%'",
+                    arrayOf(chatId, msgId)
+                )
+                for ((sender, label) in after) execSQL(
+                    "INSERT OR REPLACE INTO reactions(chat_id, msg_id, sender_id, emoji, reacted_at) VALUES(?,?,?,?,0)",
+                    arrayOf<Any>(chatId, msgId, sender, label)
+                )
+            }
+            true
+        }
+
+    fun addSticker(path: String) {
+        val now = System.currentTimeMillis()
+        writableDatabase.execSQL(
+            "INSERT INTO stickers(path, added_at, last_used) VALUES(?,?,?) " +
+                "ON CONFLICT(path) DO UPDATE SET last_used=excluded.last_used",
+            arrayOf<Any>(path, now, now)
+        )
+    }
+
+    fun touchSticker(path: String) = writableDatabase.execSQL(
+        "UPDATE stickers SET last_used=? WHERE path=?", arrayOf<Any>(System.currentTimeMillis(), path)
+    )
+
+    fun setStickerFavorite(path: String, favorite: Boolean) = writableDatabase.execSQL(
+        "UPDATE stickers SET favorite=? WHERE path=?", arrayOf<Any>(if (favorite) 1 else 0, path)
+    )
+
+    fun removeSticker(path: String) =
+        writableDatabase.execSQL("DELETE FROM stickers WHERE path=?", arrayOf(path))
+
+    fun stickers(): List<StickerRow> = queryList(
+        "SELECT path, favorite FROM stickers ORDER BY favorite DESC, last_used DESC", null
+    ) { StickerRow(it.getString(0), it.getInt(1) != 0) }
+
+    fun setPollOptions(chatId: String, msgId: String, options: List<String>, multi: Boolean) =
+        writableDatabase.execSQL(
+            "UPDATE messages SET poll_options=?, poll_multi=? WHERE chat_id=? AND id=?",
+            arrayOf<Any>(options.joinToString(Poll.SEP), if (multi) 1 else 0, chatId, msgId)
+        )
+
+    fun pollOptions(chatId: String, msgId: String): List<String>? = queryFirst(
+        "SELECT poll_options FROM messages WHERE chat_id=? AND id=? AND poll_options!=''",
+        arrayOf(chatId, msgId)
+    ) { it.getString(0).split(Poll.SEP) }
+
+    fun closePoll(chatId: String, msgId: String) = writableDatabase.execSQL(
+        "INSERT INTO polls(chat_id, msg_id, closed) VALUES(?,?,1) " +
+            "ON CONFLICT(chat_id, msg_id) DO UPDATE SET closed=1",
+        arrayOf(chatId, msgId)
+    )
+
+    fun storeServedPoll(
+        chatId: String, msgId: String, options: List<String>, multi: Boolean,
+        counts: List<Int>, closed: Boolean, voterId: String, chosen: List<Int>,
+    ) = writableDatabase.transact {
+        execSQL(
+            "UPDATE messages SET poll_options=?, poll_multi=? WHERE chat_id=? AND id=?",
+            arrayOf<Any>(options.joinToString(Poll.SEP), if (multi) 1 else 0, chatId, msgId)
+        )
+        execSQL(
+            "INSERT INTO polls(chat_id, msg_id, counts, closed) VALUES(?,?,?,?) " +
+                "ON CONFLICT(chat_id, msg_id) DO UPDATE SET counts=excluded.counts, closed=excluded.closed",
+            arrayOf<Any>(chatId, msgId, counts.joinToString(","), if (closed) 1 else 0)
+        )
+        if (voterId.isNotEmpty()) execSQL(
+            "INSERT OR REPLACE INTO poll_votes(chat_id, msg_id, voter_id, choices, voted_at) VALUES(?,?,?,?,?)",
+            arrayOf<Any>(chatId, msgId, voterId, chosen.joinToString(","), System.currentTimeMillis() / 1000)
+        )
+    }
+
+    fun resolvePollHashes(chatId: String, msgId: String, options: List<String>) {
+        val pending = queryList(
+            "SELECT voter_id, choices FROM poll_votes WHERE chat_id=? AND msg_id=? AND choices LIKE '%h%'",
+            arrayOf(chatId, msgId)
+        ) { it.getString(0) to it.getString(1) }
+        for ((voter, choices) in pending) writableDatabase.execSQL(
+            "UPDATE poll_votes SET choices=? WHERE chat_id=? AND msg_id=? AND voter_id=?",
+            arrayOf(Poll.resolveChoices(options, choices), chatId, msgId, voter)
+        )
+    }
+
+    fun pollVoteStamp(chatId: String, msgId: String, voterId: String): Long = queryFirst(
+        "SELECT voted_at FROM poll_votes WHERE chat_id=? AND msg_id=? AND voter_id=?",
+        arrayOf(chatId, msgId, voterId)
+    ) { it.getLong(0) } ?: 0L
+
+    fun upsertPollVote(chatId: String, msgId: String, voterId: String, choices: String, votedAt: Long) {
+        writableDatabase.execSQL(
+            "INSERT INTO poll_votes(chat_id, msg_id, voter_id, choices, voted_at) VALUES(?,?,?,?,?) " +
+                "ON CONFLICT(chat_id, msg_id, voter_id) DO UPDATE SET " +
+                "choices=excluded.choices, voted_at=excluded.voted_at " +
+                "WHERE excluded.voted_at>=poll_votes.voted_at",
+            arrayOf<Any>(chatId, msgId, voterId, choices, votedAt)
+        )
+    }
 
     fun messagesByIds(chatId: String, ids: Collection<String>): List<MessageRow> {
         if (ids.isEmpty()) return emptyList()
@@ -1290,6 +1529,12 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 44) {
             filePath = it.getString(5), fileStatus = it.getInt(6),
         )
     }
+
+    fun savedPeople(): List<Pair<String, String>> = queryList(
+        "SELECT id, name FROM contacts WHERE is_self=0 AND is_group=0 AND is_saved=1 AND name!='' " +
+            "ORDER BY name COLLATE NOCASE",
+        null
+    ) { it.getString(0) to it.getString(1) }
 
     fun searchContacts(query: String, limit: Int = 60): List<ChatRow> {
         val folded = Search.fold(query)

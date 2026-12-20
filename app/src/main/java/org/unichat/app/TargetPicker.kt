@@ -44,6 +44,7 @@ fun Activity.showTargetPicker(
     labels: List<String>,
     ids: List<String>,
     onCancel: () -> Unit = {},
+    confirmRes: Int = R.string.send,
     onPick: (List<String>) -> Unit,
 ): AlertDialog {
     val view = layoutInflater.inflate(R.layout.dialog_target_picker, null)
@@ -57,7 +58,7 @@ fun Activity.showTargetPicker(
     val dialog = AlertDialog.Builder(this)
         .setTitle(titleRes)
         .setView(view)
-        .setPositiveButton(R.string.send) { _, _ -> onPick(adapter.chosenIds()) }
+        .setPositiveButton(confirmRes) { _, _ -> onPick(adapter.chosenIds()) }
         .setNegativeButton(android.R.string.cancel) { _, _ -> onCancel() }
         .setOnCancelListener { onCancel() }
         .show()

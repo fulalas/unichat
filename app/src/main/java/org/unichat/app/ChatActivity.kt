@@ -74,6 +74,19 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     private lateinit var adapter: MessageAdapter
     private var dragSelect: DragSelectTouchListener? = null
 
+    private val pickStickerImage = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) io.execute {
+            val ok = Stickers.import(this, uri)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (ok) showStickerPicker()
+                else Toast.makeText(this, R.string.sticker_import_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private val pickFile = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents()
     ) { uris ->
@@ -312,6 +325,8 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             onLinkPreviewClick = { url -> openLink(url) },
             onSelectionChanged = { onSelectionChanged() },
             onDragArm = { dragSelect?.arm() },
+            onPollPick = { msg, poll, index -> pickPollOption(msg, poll, index) },
+            onLinkTap = { url -> offerJoinGroup(url) },
         )
         lm = LinearLayoutManager(this)
         lm.stackFromEnd = true
@@ -1531,7 +1546,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         if (userId == chatId) updateSubtitle()
     }
 
-    private var members: List<Bridge.Member> = emptyList()
+    private var members: List<GroupMember> = emptyList()
     private var membersLoading = false
     private var membersTried = false
 
@@ -1592,7 +1607,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         mentionList.visibility = android.view.View.VISIBLE
     }
 
-    private fun insertMention(member: Bridge.Member) {
+    private fun insertMention(member: GroupMember) {
         val query = mentionQuery() ?: return
         val caret = input.selectionStart
         val at = caret - query.length - 1
@@ -1603,7 +1618,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
 
     private fun composedMentions(text: String): List<Mention> {
         if (members.isEmpty() || !text.contains('@')) return emptyList()
-        return members.map { Mention("@" + it.name, it.mentionId) }
+        return members.map { Mention("@" + it.name, it.id) }
     }
 
     private val formatMenu = object : android.view.ActionMode.Callback {
@@ -1948,14 +1963,207 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         pickFile.launch("*/*")
     }
 
+    private fun pickPollOption(msg: MessageRow, poll: Poll, index: Int) {
+        if (poll.closed || msg.sendPending || msg.sendFailed) return
+        val mine = poll.chosenBy(Bridge.selfIdOf(msg.chatId))
+        val picked = when {
+            poll.multi -> if (index in mine) mine - index else mine + index
+            index in mine -> emptySet()
+            else -> setOf(index)
+        }
+        Bridge.votePoll(msg, poll, picked)
+    }
+
+    private fun showPollVotes(msg: MessageRow, poll: Poll) {
+        io.execute {
+            val names = contactNames()
+            val lines = ArrayList<String>()
+            for ((i, option) in poll.options.withIndex()) {
+                val who = poll.votes.filter { i in it.value }.keys.map { voter ->
+                    Bridge.db.reactorLabel(msg.chatId, names, voter)
+                        .ifEmpty { getString(R.string.unknown_sender) }
+                }
+                lines.add("${option.replace('\n', ' ')} (${who.size})" + if (who.isEmpty()) "" else "\n" + who.joinToString("\n") { "   $it" })
+            }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                showDialog {
+                    setTitle(msg.text)
+                    setMessage(lines.joinToString("\n\n"))
+                    setPositiveButton(android.R.string.ok, null)
+                }
+            }
+        }
+    }
+
+    private fun showPollComposer() {
+        val density = resources.displayMetrics.density
+        val pad = (20 * density).toInt()
+        val column = android.widget.LinearLayout(this)
+        column.orientation = android.widget.LinearLayout.VERTICAL
+        column.setPadding(pad, pad / 2, pad, 0)
+        val question = android.widget.EditText(this)
+        question.setHint(R.string.poll_question)
+        question.inputType = android.text.InputType.TYPE_CLASS_TEXT or
+            android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        column.addView(question)
+        val options = android.widget.LinearLayout(this)
+        options.orientation = android.widget.LinearLayout.VERTICAL
+        column.addView(options)
+        val multi = android.widget.CheckBox(this)
+        multi.setText(R.string.poll_multiple)
+        multi.isChecked = true
+        fun addOption() {
+            if (options.childCount >= Poll.MAX_OPTIONS) return
+            val field = android.widget.EditText(this)
+            field.hint = getString(R.string.poll_option, options.childCount + 1)
+            field.inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            field.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    if (!s.isNullOrBlank() && options.getChildAt(options.childCount - 1) === field) addOption()
+                }
+            })
+            options.addView(field)
+        }
+        addOption()
+        addOption()
+        column.addView(multi)
+        val scroll = android.widget.ScrollView(this)
+        scroll.addView(column)
+        val dialog = showDialog {
+            setTitle(R.string.attach_poll)
+            setView(scroll)
+            setPositiveButton(R.string.send, null)
+            setNegativeButton(android.R.string.cancel, null)
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val q = question.text.toString().trim()
+            val opts = (0 until options.childCount)
+                .map { (options.getChildAt(it) as android.widget.EditText).text.toString().trim() }
+                .filter { it.isNotEmpty() }.map { it.replace('\n', ' ') }.distinct()
+            when {
+                q.isEmpty() -> question.error = getString(R.string.poll_need_question)
+                opts.size < 2 -> Toast.makeText(this, R.string.poll_need_options, Toast.LENGTH_SHORT).show()
+                else -> {
+                    Bridge.sendPoll(chatId, q, opts, multi.isChecked)
+                    dialog.dismiss()
+                }
+            }
+        }
+        question.requestFocus()
+    }
+
+    private fun saveSticker(msg: MessageRow) {
+        io.execute {
+            val ok = Stickers.save(this, File(msg.filePath))
+            runOnUiThread {
+                Toast.makeText(
+                    this, if (ok) R.string.sticker_saved else R.string.sticker_save_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    private val stickerThumbs by lazy { newBitmapCache(32) }
+
+    private fun showStickerPicker() {
+        io.execute {
+            val stickers = Bridge.db.stickers()
+            runOnUiThread { if (!isFinishing) showStickerGrid(stickers) }
+        }
+    }
+
+    private fun showStickerGrid(stickers: List<StickerRow>) {
+        val density = resources.displayMetrics.density
+        val cell = (76 * density).toInt()
+        var dialog: AlertDialog? = null
+        val grid = android.widget.GridView(this)
+        grid.numColumns = android.widget.GridView.AUTO_FIT
+        grid.columnWidth = cell
+        grid.stretchMode = android.widget.GridView.STRETCH_COLUMN_WIDTH
+        val pad = (8 * density).toInt()
+        grid.setPadding(pad, pad, pad, pad)
+        grid.adapter = object : android.widget.BaseAdapter() {
+            override fun getCount() = stickers.size
+            override fun getItem(position: Int) = stickers[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                val frame = convertView as? android.widget.FrameLayout ?: android.widget.FrameLayout(this@ChatActivity).apply {
+                    layoutParams = android.widget.AbsListView.LayoutParams(cell, cell)
+                    addView(android.widget.ImageView(this@ChatActivity).apply {
+                        setPadding(pad / 2, pad / 2, pad / 2, pad / 2)
+                        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    }, android.widget.FrameLayout.LayoutParams(cell, cell))
+                    addView(android.widget.TextView(this@ChatActivity).apply {
+                        text = "★"
+                        textSize = 12f
+                        setTextColor(themeColor(R.attr.chatAccent))
+                    })
+                }
+                val sticker = stickers[position]
+                val image = frame.getChildAt(0) as android.widget.ImageView
+                frame.getChildAt(1).visibility =
+                    if (sticker.favorite) android.view.View.VISIBLE else android.view.View.GONE
+                image.tag = sticker.path
+                val cached = stickerThumbs.get(sticker.path)
+                image.setImageBitmap(cached)
+                if (cached == null) ImageLoader.decodeAsync(sticker.path, cell) { bmp ->
+                    if (bmp == null) return@decodeAsync
+                    stickerThumbs.put(sticker.path, bmp)
+                    if (image.tag == sticker.path) image.setImageBitmap(bmp)
+                }
+                return frame
+            }
+        }
+        grid.setOnItemClickListener { _, _, position, _ ->
+            Bridge.sendSticker(chatId, stickers[position].path, replyTarget)
+            if (replyTarget != null) clearComposeContext()
+            dialog?.dismiss()
+        }
+        grid.setOnItemLongClickListener { _, _, position, _ ->
+            val sticker = stickers[position]
+            val items = arrayOf(
+                getString(if (sticker.favorite) R.string.sticker_unfavorite else R.string.sticker_favorite),
+                getString(R.string.delete),
+            )
+            showDialog {
+                setItems(items) { _, which ->
+                    io.execute {
+                        if (which == 0) Bridge.db.setStickerFavorite(sticker.path, !sticker.favorite)
+                        else Stickers.remove(sticker.path)
+                        runOnUiThread {
+                            dialog?.dismiss()
+                            showStickerPicker()
+                        }
+                    }
+                }
+            }
+            true
+        }
+        dialog = showDialog {
+            setTitle(R.string.attach_sticker)
+            if (stickers.isEmpty()) setMessage(R.string.sticker_empty) else setView(grid)
+            setNeutralButton(R.string.sticker_import) { _, _ -> pickStickerImage.launch("image/*") }
+            setNegativeButton(android.R.string.cancel, null)
+        }
+    }
+
     private fun showAttachMenu() {
-        val items = arrayOf(
+        val pollOk = Bridge.canSendPoll(chatId)
+        val items = listOfNotNull(
             getString(R.string.attach_file),
             getString(R.string.attach_location),
             getString(R.string.attach_contact),
-        )
+            getString(R.string.attach_poll).takeIf { pollOk },
+            getString(R.string.attach_sticker),
+        ).toTypedArray()
         showDialog {
-            setItems(items) { _, which ->
+            setItems(items) { _, picked ->
+                val which = if (!pollOk && picked >= 3) picked + 1 else picked
                 when (which) {
                     0 -> pickFileFor(viewOnce = false)
                     1 -> sendCurrentLocation()
@@ -1966,6 +2174,8 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
                             this@ChatActivity, R.string.contact_read_failed, Toast.LENGTH_SHORT
                         ).show()
                     }
+                    3 -> showPollComposer()
+                    4 -> showStickerPicker()
                 }
             }
         }
@@ -2109,6 +2319,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     }
 
     private fun openLink(url: String) {
+        if (offerJoinGroup(url)) return
         startActivitySafely(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 
@@ -2241,18 +2452,25 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         val actions = ArrayList<Pair<String, () -> Unit>>()
         fun add(res: Int, action: () -> Unit) = actions.add(getString(res) to action)
 
-        if (msg.msgType in MEMBER_EVENT_TYPES) {
+        if (msg.msgType in SYSTEM_TYPES) {
             add(R.string.delete) { confirmDelete(listOf(msg)) }
             showActionDialog(actions)
             return
         }
-        val labelOnly = msg.msgType in LABEL_ONLY_TYPES && msg.text.isBlank()
+        val labelOnly = msg.isLabelOnly()
 
         add(R.string.reply) { startReply(msg) }
         add(R.string.react) { showReactionPicker(msg) }
         if (msg.text.isNotEmpty() && msg.msgType != "audio") add(R.string.copy) { copyText(msg.text) }
         if (msg.msgType in FILE_MEDIA_TYPES) add(R.string.save_to_downloads) { saveToDownloads(msg) }
-        if (msg.msgType != "" && !labelOnly) add(R.string.share) { shareMessage(msg) }
+        if (msg.msgType == "sticker" && Bridge.fileOnDisk(msg)) add(R.string.sticker_save) { saveSticker(msg) }
+        if (msg.msgType != "" && msg.msgType != "poll" && !labelOnly) add(R.string.share) { shareMessage(msg) }
+        msg.pollData?.let { poll ->
+            if (Bridge.pollVotersVisible(chatId)) add(R.string.poll_view_votes) { showPollVotes(msg, poll) }
+            if (!poll.closed && !msg.sendPending && Bridge.canClosePoll(msg)) {
+                add(R.string.poll_close) { Bridge.closePoll(msg) }
+            }
+        }
         if (!labelOnly) add(R.string.forward) { pickForwardTarget(msg) }
         val captionEditable = msg.msgType in CAPTION_TYPES && msg.fileId.isNotEmpty() &&
             !msg.sendPending && !msg.sendFailed && !msg.captionLocked && Bridge.canEditCaption(msg)
@@ -2310,10 +2528,11 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             val reactions = Bridge.reactionsOf(msg)
             val names = contactNames()
             val who = reactions.map { (senderId, _) ->
-                Bridge.db.reactorLabel(msg.chatId, names, senderId)
+                if (isCountReactor(senderId)) ""
+                else Bridge.db.reactorLabel(msg.chatId, names, senderId)
                     .ifEmpty { getString(R.string.unknown_sender) }
             }
-            val lines = reactions.mapIndexed { i, (_, emoji) -> "$emoji   ${who[i]}" }
+            val lines = reactions.mapIndexed { i, (_, emoji) -> "$emoji   ${who[i]}".trimEnd() }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 if (lines.isEmpty()) {
@@ -2331,7 +2550,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     }
 
     private fun openReactorChat(senderId: String, name: String) {
-        if (senderId.isEmpty() || senderId == chatId) return
+        if (senderId.isEmpty() || senderId == chatId || isCountReactor(senderId)) return
         if (senderId == Bridge.selfIdOf(chatId)) return
         Io.lookup.execute {
             val target = Bridge.resolveChatId(senderId)
@@ -2637,9 +2856,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         val ready = ArrayList<MessageRow>()
         var stillSending = false
         for (msg in msgs) {
-            if (msg.msgType in LABEL_ONLY_TYPES && msg.text.isBlank() ||
-                msg.msgType in MEMBER_EVENT_TYPES
-            ) continue
+            if (msg.isLabelOnly() || msg.msgType in SYSTEM_TYPES) continue
             if (msg.msgType in FILE_MEDIA_TYPES && Bridge.stagedFileInUse(msg)) {
                 stillSending = true
                 continue

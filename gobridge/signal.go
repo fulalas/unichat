@@ -773,12 +773,30 @@ func (c *sgConn) handleChatEvent(evt *events.ChatEvent) {
 			c.listener.OnMessageDeleted(chatID, fmt.Sprintf("%d", d.GetTargetSentTimestamp()))
 			return
 		}
+		if v := content.GetPollVote(); v != nil {
+			c.listener.OnPollVote(chatID, fmt.Sprintf("%d", v.GetTargetSentTimestamp()), senderID,
+				sgIndexes(v.GetOptionIndexes()), int64(v.GetVoteCount()))
+			return
+		}
+		if t := content.GetPollTerminate(); t != nil {
+			c.listener.OnPollClosed(chatID, fmt.Sprintf("%d", t.GetTargetSentTimestamp()))
+			return
+		}
 		body := sgWithMarkers(content.GetBody(), content.GetBodyRanges())
 		msgID := fmt.Sprintf("%d", content.GetTimestamp())
 		quotedID, quotedText := "", ""
 		if q := content.GetQuote(); q != nil {
 			quotedID = fmt.Sprintf("%d", q.GetId())
 			quotedText = q.GetText()
+		}
+		if p := content.GetPollCreate(); p != nil && len(p.GetOptions()) > 0 {
+			c.listener.OnMessage(
+				chatID, msgID, senderID, p.GetQuestion(),
+				fromMe, timeSent, false, "poll", "", 0,
+				0, 0, false, false, quotedID, quotedText, "", "", false,
+			)
+			c.listener.OnPoll(chatID, msgID, strings.Join(p.GetOptions(), pollSep), p.GetAllowMultiple())
+			return
 		}
 		if atts := content.GetAttachments(); len(atts) > 0 {
 			for i, att := range atts {
@@ -1365,6 +1383,92 @@ func sgAuthorID(chatId, senderId string) string {
 		id = chatId
 	}
 	return strings.TrimPrefix(id, SgIDPrefix)
+}
+
+func SignalSendPoll(chatId, msgId, question, options string, multi bool) string {
+	c, client, _ := sgActive()
+	if client == nil {
+		return ""
+	}
+	timestamp := sgTimestamp(msgId)
+	dm := &signalpb.DataMessage{
+		Timestamp: &timestamp,
+		PollCreate: &signalpb.DataMessage_PollCreate{
+			Question:      proto.String(question),
+			AllowMultiple: proto.Bool(multi),
+			Options:       strings.Split(options, pollSep),
+		},
+	}
+	msgID := fmt.Sprintf("%d", timestamp)
+	if err := sgSend(c, client, chatId, signalmeow.WrapDataMessage(dm)); err != nil {
+		return sgFailSend(c, "poll", chatId, msgID, err)
+	}
+	return msgID
+}
+
+func SignalVotePoll(chatId, pollId, pollAuthor, indexes string, voteCount int64) bool {
+	c, client, _ := sgActive()
+	if client == nil {
+		return false
+	}
+	target, err := strconv.ParseUint(pollId, 10, 64)
+	if err != nil {
+		return false
+	}
+	author, err := uuid.Parse(sgTargetAuthor(chatId, pollAuthor))
+	if err != nil {
+		return false
+	}
+	picked := []uint32{}
+	for _, s := range splitIds(indexes) {
+		if i, err := strconv.ParseUint(s, 10, 32); err == nil {
+			picked = append(picked, uint32(i))
+		}
+	}
+	now := uint64(time.Now().UnixMilli())
+	dm := &signalpb.DataMessage{
+		Timestamp: &now,
+		PollVote: &signalpb.DataMessage_PollVote{
+			TargetAuthorAciBinary: author[:],
+			TargetSentTimestamp:   &target,
+			OptionIndexes:         picked,
+			VoteCount:             proto.Uint32(uint32(voteCount)),
+		},
+	}
+	if err := sgSend(c, client, chatId, signalmeow.WrapDataMessage(dm)); err != nil {
+		c.log(LogError, "poll vote failed: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func SignalEndPoll(chatId, pollId string) bool {
+	c, client, _ := sgActive()
+	if client == nil {
+		return false
+	}
+	target, err := strconv.ParseUint(pollId, 10, 64)
+	if err != nil {
+		return false
+	}
+	now := uint64(time.Now().UnixMilli())
+	dm := &signalpb.DataMessage{
+		Timestamp:     &now,
+		PollTerminate: &signalpb.DataMessage_PollTerminate{TargetSentTimestamp: &target},
+	}
+	if err := sgSend(c, client, chatId, signalmeow.WrapDataMessage(dm)); err != nil {
+		c.log(LogError, "poll end failed: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func sgIndexes(picked []uint32) string {
+	out := make([]string, 0, len(picked))
+	for _, i := range picked {
+		out = append(out, strconv.FormatUint(uint64(i), 10))
+	}
+	return strings.Join(out, ",")
 }
 
 func SignalReact(chatId string, msgId string, senderId string, emoji string) {

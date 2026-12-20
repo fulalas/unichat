@@ -24,4 +24,13 @@
         android:ellipsize="end"
         android:textColor="@color/text_primary"
         android:textSize="15sp" />
+
+    <TextView
+        android:id="@+id/memberRole"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:textColor="?attr/chatAccent"
+        android:textSize="12sp"
+        android:visibility="gone" />
 </LinearLayout>

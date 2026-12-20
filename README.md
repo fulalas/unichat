@@ -27,8 +27,17 @@ How each one signs in:
 
 - Every account in one chat list, with avatars, snippets, timestamps and
   unread badges
-- Text, photos, videos, voice messages (play and record), documents, stickers
-  (view only), locations and contact cards; **bold** and *italic* for text
+- Text, photos, videos, voice messages (play and record), documents, stickers,
+  locations and contact cards; **bold** and *italic* for text
+- Polls: create, vote and see results; end your own polls on Telegram and Signal
+- Groups: create them, add and remove members, make admins, edit name,
+  description and photo, share or reset the invite link, and join from a link
+- Your own sticker collection: save stickers from chats or import images, mark
+  favorites, and send them as real stickers
+- WhatsApp channels: older posts load as you scroll, react to posts, follow a
+  channel from its link; hide all channels from the ⋮ menu
+- Sync the full history of every chat on an account from Manage accounts
+  (Wi-Fi only); WhatsApp can also ask for the full history when linking
 - Voice messages play in sequence even when the screen is off
 - Search chats from the list; search messages inside a chat, going further back
   on demand
@@ -65,15 +74,13 @@ How each one signs in:
 ## Limitations
 
 - No voice or video calls; a call you get shows as a line in the chat
-- No creating groups, and no group admin
-- No stickers or GIFs repository — they can be received and viewed though
+- No sticker or GIF search — only stickers you saved or imported
 - No internal video player — when tapping a video, the external player
   installed on the device will open the video
-- Polls, events, group invites and live location show as labels — you can't
-  create or answer them
+- Events and live location show as labels — you can't create or answer them
 - Telegram: no secret chats
-- Signal: no avatars, and a location goes as a map link, since Signal has no
-  location message of its own
+- Signal: no avatars, no group photos, no joining groups by link, and a
+  location goes as a map link, since Signal has no location message of its own
 - WhatsApp: needs the official app on the device, and it has to be
   online to load old messages
 

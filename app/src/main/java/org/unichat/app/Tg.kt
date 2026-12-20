@@ -17,6 +17,7 @@ object Tg {
     private const val LISTENED_PAGES = 12
 
     private const val MEMBER_PAGE = 200
+    private const val NAME_LOOKUPS = 50
     private const val REACTION_PAGE = 50
     const val ANON_REACTOR_PREFIX = "tg:r:"
 private const val UNREAD_REACTION_PAGE = 100
@@ -514,8 +515,13 @@ private const val UNREAD_REACTION_PAGE = 100
 
     private val contactNames = ConcurrentHashMap<String, String>()
 
+    private val bots: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    fun isBot(chatId: String): Boolean = chatId in bots
+
     private fun onUser(user: JSONObject) {
         val uid = user.getLong("id")
+        if (user.optJSONObject("type")?.optString("@type") == "userTypeBot") bots.add(idFor(uid))
         val name = fullName(user)
         contactNames[idFor(uid)] = name
         Bridge.db.upsertContact(
@@ -621,7 +627,10 @@ private const val UNREAD_REACTION_PAGE = 100
                     c.optLong("user_id").takeIf { it != 0L }?.let { fileId = it.toString() }
                 }
             }
-            "messagePoll" -> msgType = "poll"
+            "messagePoll" -> {
+                msgType = "poll"
+                text = content.optJSONObject("poll")?.let { pollText(it.opt("question")) }.orEmpty()
+            }
             "messageChatChangeTitle" -> text = "· " + content.optString("title")
             "messageChatDeleteMember" -> {
                 val member = idFor(content.optLong("user_id"))
@@ -693,6 +702,9 @@ private const val UNREAD_REACTION_PAGE = 100
                 Bridge.db.setFileState(row.chatId, row.id, row.filePath, row.fileStatus)
             }
             applyReactions(row.chatId, row.id, msg.optJSONObject("interaction_info"), preview = false)
+            if (row.msgType == "poll") {
+                msg.optJSONObject("content")?.optJSONObject("poll")?.let { storePoll(row.chatId, row.id, it) }
+            }
             if (row.played) Bridge.db.setPlayed(row.chatId, row.id)
             val animation = msg.optJSONObject("content")?.optString("@type") == "messageAnimation"
             if (row.msgType == "videonote" || animation) {
@@ -700,6 +712,118 @@ private const val UNREAD_REACTION_PAGE = 100
             }
             if (row.filePath.isEmpty()) storeThumb(row.chatId, row.id, msg)
         }
+    }
+
+    private fun pollText(v: Any?): String = when (v) {
+        is JSONObject -> v.optString("text")
+        is String -> v
+        else -> ""
+    }.replace('\n', ' ')
+
+    private fun storePoll(chatId: String, msgId: String, poll: JSONObject) {
+        val opts = poll.optJSONArray("options") ?: return
+        val names = ArrayList<String>()
+        val counts = arrayListOf(poll.optInt("total_voter_count"))
+        val chosen = ArrayList<Int>()
+        for (i in 0 until opts.length()) {
+            val o = opts.optJSONObject(i) ?: continue
+            names.add(pollText(o.opt("text")))
+            counts.add(o.optInt("voter_count"))
+            if (o.optBoolean("is_chosen")) chosen.add(i)
+        }
+        if (names.isEmpty()) return
+        val multi = poll.optBoolean("allows_multiple_answers") ||
+            poll.optJSONObject("type")?.optBoolean("allow_multiple_answers") == true
+        Bridge.db.storeServedPoll(
+            chatId, msgId, names, multi, counts, poll.optBoolean("is_closed"), selfId(), chosen,
+        )
+    }
+
+    fun sendPoll(chatId: String, question: String, options: List<String>, multi: Boolean): String {
+        val opts = JSONArray()
+        for (o in options) {
+            opts.put(
+                JSONObject().put("@type", "inputPollOption")
+                    .put("text", JSONObject().put("@type", "formattedText").put("text", o))
+            )
+        }
+        return sendMessage(
+            chatId,
+            JSONObject().put("@type", "inputMessagePoll")
+                .put("question", JSONObject().put("@type", "formattedText").put("text", question))
+                .put("options", opts)
+                .put("is_anonymous", isChannel(chatId))
+                .put("allows_multiple_answers", multi)
+                .put("allows_revoting", true)
+                .put("type", JSONObject().put("@type", "inputPollTypeRegular")),
+        )
+    }
+
+    fun sendSticker(chatId: String, path: String, width: Int, height: Int, quotedId: String = ""): String =
+        sendMessage(
+            chatId,
+            JSONObject().put("@type", "inputMessageSticker")
+                .put(
+                    "sticker", JSONObject().put("@type", "inputSticker")
+                        .put("sticker", inputLocalFile(path))
+                        .put("width", width).put("height", height)
+                ),
+            quotedId,
+        )
+
+    fun votePoll(chatId: String, msgId: String, picked: Set<Int>): Boolean {
+        val mid = msgId.toLongOrNull() ?: return false
+        val ids = JSONArray()
+        for (i in picked.sorted()) ids.put(i)
+        return request(
+            JSONObject().put("@type", "setPollAnswer")
+                .put("chat_id", chatIdOf(chatId)).put("message_id", mid).put("option_ids", ids)
+        ) != null
+    }
+
+    fun stopPoll(chatId: String, msgId: String): Boolean {
+        val mid = msgId.toLongOrNull() ?: return false
+        return request(
+            JSONObject().put("@type", "stopPoll")
+                .put("chat_id", chatIdOf(chatId)).put("message_id", mid)
+        ) != null
+    }
+
+    private fun isChannel(chatId: String): Boolean {
+        val type = chatOf(chatId)?.optJSONObject("type") ?: return false
+        return type.optString("@type") == "chatTypeSupergroup" && type.optBoolean("is_channel")
+    }
+
+    private fun chatOf(chatId: String): JSONObject? =
+        request(JSONObject().put("@type", "getChat").put("chat_id", chatIdOf(chatId)))
+
+    private fun fullInfoOf(type: JSONObject?): JSONObject? = when (type?.optString("@type")) {
+        "chatTypeBasicGroup" -> request(
+            JSONObject().put("@type", "getBasicGroupFullInfo")
+                .put("basic_group_id", type.optLong("basic_group_id"))
+        )
+        "chatTypeSupergroup" -> request(
+            JSONObject().put("@type", "getSupergroupFullInfo")
+                .put("supergroup_id", type.optLong("supergroup_id"))
+        )
+        else -> null
+    }
+
+    private fun membersOf(type: JSONObject?, full: () -> JSONObject?): JSONArray? =
+        when (type?.optString("@type")) {
+            "chatTypeBasicGroup" -> full()?.optJSONArray("members")
+            "chatTypeSupergroup" -> request(
+                JSONObject().put("@type", "getSupergroupMembers")
+                    .put("supergroup_id", type.optLong("supergroup_id"))
+                    .put("filter", JSONObject().put("@type", "supergroupMembersFilterRecent"))
+                    .put("offset", 0).put("limit", MEMBER_PAGE)
+            )?.optJSONArray("members")
+            else -> null
+        }
+
+    private fun userOfMember(m: JSONObject?): Long {
+        val sender = m?.optJSONObject("member_id") ?: return 0L
+        return if (sender.optString("@type") == "messageSenderUser") sender.optLong("user_id") else 0L
     }
 
     private fun storeMessageSafe(msg: JSONObject) {
@@ -1068,6 +1192,7 @@ private const val UNREAD_REACTION_PAGE = 100
         "messageAudio", "messageDocument" -> "document"
         "messageLocation", "messageVenue" -> "location"
         "messageContact" -> "contact"
+        "messagePoll" -> "poll"
         else -> ""
     }
 
@@ -1075,33 +1200,230 @@ private const val UNREAD_REACTION_PAGE = 100
         (m.start < start && m.end > start && m.end < end) ||
             (m.start > start && m.start < end && m.end > end)
 
-    fun groupMembers(chatId: String): List<String> {
-        val chat = request(
-            JSONObject().put("@type", "getChat").put("chat_id", chatIdOf(chatId))
-        ) ?: return emptyList()
-        val type = chat.optJSONObject("type") ?: return emptyList()
-        val members = when (type.optString("@type")) {
-            "chatTypeBasicGroup" -> request(
-                JSONObject().put("@type", "getBasicGroupFullInfo")
-                    .put("basic_group_id", type.optLong("basic_group_id"))
-            )?.optJSONArray("members")
-            "chatTypeSupergroup" -> request(
-                JSONObject().put("@type", "getSupergroupMembers")
-                    .put("supergroup_id", type.optLong("supergroup_id"))
-                    .put("filter", JSONObject().put("@type", "supergroupMembersFilterRecent"))
-                    .put("offset", 0).put("limit", MEMBER_PAGE)
-            )?.optJSONArray("members")
-            else -> null
-        } ?: return emptyList()
-        val ids = ArrayList<String>()
-        for (i in 0 until members.length()) {
-            val sender = members.optJSONObject(i)?.optJSONObject("member_id") ?: continue
-            if (sender.optString("@type") != "messageSenderUser") continue
-            val uid = sender.optLong("user_id")
-            if (uid != 0L) ids.add(idFor(uid))
-        }
-        return ids
+    private fun userIdsOf(ids: List<String>): JSONArray {
+        val arr = JSONArray()
+        for (id in ids) chatIdOf(id).takeIf { it > 0 }?.let { arr.put(it) }
+        return arr
     }
+
+    private fun memberStatus(status: JSONObject?): Pair<Boolean, Boolean> =
+        when (status?.optString("@type")) {
+            "chatMemberStatusCreator" -> true to true
+            "chatMemberStatusAdministrator" -> true to false
+            else -> false to false
+        }
+
+    private fun memberRows(membersJson: JSONArray?): List<GroupMember> {
+        if (membersJson == null) return emptyList()
+        val names = Bridge.db.contactNames()
+        val members = ArrayList<GroupMember>()
+        var lookups = NAME_LOOKUPS
+        for (i in 0 until membersJson.length()) {
+            val m = membersJson.optJSONObject(i)
+            val uid = userOfMember(m).takeIf { it != 0L } ?: continue
+            val (admin, owner) = memberStatus(m?.optJSONObject("status"))
+            val id = idFor(uid)
+            var name = names[id].orEmpty().ifEmpty { contactNames[id].orEmpty() }
+            if (name.isEmpty() && lookups > 0) {
+                val looked = cacheUser(id)
+                lookups = if (looked == null) 0 else lookups - 1
+                name = looked.orEmpty()
+            }
+            members.add(GroupMember(id, id, name.ifEmpty { id.removePrefix(PREFIX) }, admin, owner))
+        }
+        return members
+    }
+
+    fun groupMembers(chatId: String): List<GroupMember> {
+        val type = chatOf(chatId)?.optJSONObject("type") ?: return emptyList()
+        return memberRows(membersOf(type) { fullInfoOf(type) })
+    }
+
+    fun groupDetails(chatId: String): GroupDetails? {
+        val chat = chatOf(chatId) ?: return null
+        val type = chat.optJSONObject("type") ?: return null
+        val full = fullInfoOf(type)
+        val members = memberRows(membersOf(type) { full })
+        var selfAdmin = members.any { it.admin && it.id == selfId() }
+        if (!selfAdmin && myId != 0L) {
+            request(
+                JSONObject().put("@type", "getChatMember").put("chat_id", chatIdOf(chatId))
+                    .put("member_id", JSONObject().put("@type", "messageSenderUser").put("user_id", myId))
+            )?.let { selfAdmin = memberStatus(it.optJSONObject("status")).first }
+        }
+        val perms = chat.optJSONObject("permissions")
+        return GroupDetails(
+            chat.optString("title"), full?.optString("description").orEmpty(), Groups.sorted(members), selfAdmin,
+            announce = perms?.optBoolean("can_send_basic_messages", true) == false,
+            locked = perms?.optBoolean("can_change_info", true) == false,
+        )
+    }
+
+    fun createGroup(name: String, memberIds: List<String>): String {
+        if (!awaitReady(6_000)) return ""
+        val res = request(
+            JSONObject().put("@type", "createNewBasicGroupChat")
+                .put("user_ids", userIdsOf(memberIds)).put("title", name)
+                .put("message_auto_delete_time", 0)
+        ) ?: return ""
+        val raw = res.optLong("chat_id").takeIf { it != 0L } ?: res.optLong("id")
+        return if (raw == 0L) "" else idFor(raw)
+    }
+
+    fun changeMembers(chatId: String, ids: List<String>, change: MemberChange): List<String>? {
+        val raw = chatIdOf(chatId)
+        val failed = ArrayList<String>()
+        if (change == MemberChange.ADD) {
+            val supergroup = chatOf(chatId)?.optJSONObject("type")?.optString("@type") ?: return null
+            if (supergroup == "chatTypeSupergroup") {
+                val res = request(
+                    JSONObject().put("@type", "addChatMembers").put("chat_id", raw)
+                        .put("user_ids", userIdsOf(ids))
+                ) ?: return null
+                collectFailed(res, failed)
+            } else {
+                for (id in ids) {
+                    val res = request(
+                        JSONObject().put("@type", "addChatMember").put("chat_id", raw)
+                            .put("user_id", chatIdOf(id)).put("forward_limit", 100)
+                    )
+                    if (res == null) failed.add(id) else collectFailed(res, failed)
+                }
+            }
+            return failed
+        }
+        val status = when (change) {
+            MemberChange.REMOVE -> JSONObject().put("@type", "chatMemberStatusLeft")
+            MemberChange.DEMOTE -> JSONObject().put("@type", "chatMemberStatusMember")
+            else -> JSONObject().put("@type", "chatMemberStatusAdministrator")
+                .put("can_be_edited", true)
+                .put(
+                    "rights", JSONObject().put("@type", "chatAdministratorRights")
+                        .put("can_manage_chat", true).put("can_change_info", true)
+                        .put("can_delete_messages", true).put("can_invite_users", true)
+                        .put("can_restrict_members", true).put("can_pin_messages", true)
+                        .put("can_manage_video_chats", true)
+                )
+        }
+        for (id in ids) {
+            val ok = request(
+                JSONObject().put("@type", "setChatMemberStatus").put("chat_id", raw)
+                    .put("member_id", JSONObject().put("@type", "messageSenderUser").put("user_id", chatIdOf(id)))
+                    .put("status", status)
+            ) != null
+            if (!ok) failed.add(id)
+        }
+        return failed
+    }
+
+    private fun collectFailed(res: JSONObject, out: MutableList<String>) {
+        val arr = res.optJSONArray("failed_to_add_members") ?: return
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { out.add(idFor(it.optLong("user_id"))) }
+        }
+    }
+
+    fun setGroupName(chatId: String, name: String): Boolean = request(
+        JSONObject().put("@type", "setChatTitle").put("chat_id", chatIdOf(chatId)).put("title", name)
+    ) != null
+
+    fun setGroupDescription(chatId: String, text: String): Boolean = request(
+        JSONObject().put("@type", "setChatDescription").put("chat_id", chatIdOf(chatId))
+            .put("description", text)
+    ) != null
+
+    fun setGroupPhoto(chatId: String, path: String): Boolean = request(
+        JSONObject().put("@type", "setChatPhoto").put("chat_id", chatIdOf(chatId))
+            .put("photo", JSONObject().put("@type", "inputChatPhotoStatic").put("photo", inputLocalFile(path))),
+        60_000,
+    ) != null
+
+    private fun withSendPerms(base: JSONObject, value: (String) -> Boolean): JSONObject =
+        JSONObject(base.toString()).also { p ->
+            for (key in p.keys().asSequence().toList()) {
+                if (key.startsWith("can_send_") || key == "can_add_link_previews") p.put(key, value(key))
+            }
+        }
+
+    fun setGroupFlag(chatId: String, flag: GroupFlag, on: Boolean): Boolean {
+        val current = chatOf(chatId)?.optJSONObject("permissions") ?: return false
+        val ctx = appContext ?: return false
+        val perms = when (flag) {
+            GroupFlag.ANNOUNCE -> if (on) {
+                if (current.optBoolean("can_send_basic_messages", true)) {
+                    Prefs.setTgSendPerms(ctx, chatId, current.toString())
+                }
+                withSendPerms(current) { false }
+            } else {
+                Prefs.tgSendPerms(ctx, chatId)
+                    ?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    ?.takeIf { it.optBoolean("can_send_basic_messages") }
+                    ?.let { saved -> withSendPerms(current) { saved.optBoolean(it) } }
+                    ?: JSONObject(current.toString()).put("can_send_basic_messages", true)
+            }
+            GroupFlag.LOCKED -> JSONObject(current.toString()).put("can_change_info", !on)
+        }
+        return request(
+            JSONObject().put("@type", "setChatPermissions").put("chat_id", chatIdOf(chatId))
+                .put("permissions", perms)
+        ) != null
+    }
+
+    fun inviteLink(chatId: String, reset: Boolean): String {
+        if (!reset) {
+            fullInfoOf(chatOf(chatId)?.optJSONObject("type"))
+                ?.optJSONObject("invite_link")?.optString("invite_link")
+                ?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return request(
+            JSONObject().put("@type", "replacePrimaryChatInviteLink").put("chat_id", chatIdOf(chatId))
+        )?.optString("invite_link").orEmpty()
+    }
+
+    private fun publicUsername(link: String): String? {
+        val path = link.trim().substringAfter("t.me/", "").trimEnd('/')
+        if (path.isEmpty() || path.startsWith("+") || path.startsWith("joinchat") || '/' in path) return null
+        return path
+    }
+
+    private fun publicChat(username: String): JSONObject? {
+        val chat = request(JSONObject().put("@type", "searchPublicChat").put("username", username))
+            ?: return null
+        val type = chat.optJSONObject("type")?.optString("@type")
+        return chat.takeIf { type == "chatTypeSupergroup" || type == "chatTypeBasicGroup" }
+    }
+
+    fun linkPreview(link: String): GroupLink? {
+        publicUsername(link)?.let { name ->
+            val chat = publicChat(name) ?: return null
+            val count = fullInfoOf(chat.optJSONObject("type"))?.optInt("member_count") ?: 0
+            return GroupLink(chat.optString("title"), count)
+        }
+        val info = request(
+            JSONObject().put("@type", "checkChatInviteLink").put("invite_link", link)
+        ) ?: return null
+        return GroupLink(info.optString("title"), info.optInt("member_count"))
+    }
+
+    fun joinByLink(link: String): JoinResult {
+        publicUsername(link)?.let { name ->
+            val chat = publicChat(name) ?: return JoinResult.Failed
+            val raw = chat.optLong("id")
+            val res = request(JSONObject().put("@type", "joinChat").put("chat_id", raw))
+            return joinOutcome(res) { idFor(raw) }
+        }
+        val res = request(JSONObject().put("@type", "joinChatByInviteLink").put("invite_link", link))
+        return joinOutcome(res) {
+            res?.optLong("chat_id")?.takeIf { it != 0L }?.let { idFor(it) }.orEmpty()
+        }
+    }
+
+    private fun joinOutcome(res: JSONObject?, joined: () -> String): JoinResult =
+        when (res?.optString("@type")) {
+            "chatJoinResultRequestSent" -> JoinResult.Requested
+            "chatJoinResultSuccess", "ok", "chat" -> JoinResult.of(joined())
+            else -> JoinResult.Failed
+        }
 
     fun cacheUser(userId: String): String? {
         val user = request(

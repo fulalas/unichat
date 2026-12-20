@@ -405,6 +405,17 @@ object Signal : EventListener {
         Bridge.notifyChat(chatId)
         Bridge.notifyChatsChanged()
     }
+    override fun onPoll(chatId: String, msgId: String, options: String, multi: Boolean) =
+        Bridge.onPoll(chatId, msgId, options, multi)
+
+    override fun onPollVote(
+        chatId: String, pollId: String, voterId: String, choices: String, votedAt: Long,
+    ) = Bridge.onPollVote(chatId, pollId, voterId, choices, votedAt)
+
+    override fun onPollClosed(chatId: String, msgId: String) = Bridge.onPollClosed(chatId, msgId)
+    override fun onServerId(chatId: String, msgId: String, serverId: Long) {}
+    override fun onReactionCounts(chatId: String, msgId: String, serverId: Long, counts: String) {}
+
     override fun onFileDownloaded(chatId: String, msgId: String, filePath: String, status: Long) {
         if (Bridge.db.setFileState(chatId, msgId, filePath, status.toInt()) == 0 &&
             filePath.isNotEmpty()

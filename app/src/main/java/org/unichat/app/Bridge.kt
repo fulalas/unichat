@@ -32,6 +32,7 @@ object Bridge : EventListener {
         fun onChatExportDone(chatId: String, messages: Int, complete: Boolean, success: Boolean) {}
         fun onSeekResult(chatId: String, msgId: String, found: Boolean) {}
         fun onTgAuth(state: String, message: String) {}
+        fun onFullSyncProgress(proto: String) {}
     }
 
     private const val TAG = "UniChat"
@@ -281,6 +282,7 @@ object Bridge : EventListener {
         fun isHistoryExhausted(chatId: String): Boolean
         fun seekMessage(chatId: String, target: String, from: MessageRow, maxPages: Int)
         fun syncAllHistory(chatId: String): Boolean
+        val canSyncAllHistory: Boolean get() = true
         fun syncAllProgress(chatId: String): Int
         fun exportChat(chatId: String, uri: android.net.Uri): Boolean
         fun exportProgress(chatId: String): Int
@@ -302,8 +304,45 @@ object Bridge : EventListener {
 
         fun viewOnceKinds(chatId: String): Set<String>
 
-        fun groupMembers(chatId: String): List<Member> = emptyList()
+        fun groupMembers(chatId: String): List<GroupMember> = groupDetails(chatId)?.members.orEmpty()
         fun peerInfo(chatId: String): PeerInfo = PeerInfo("", "", "")
+
+        fun sendPoll(
+            chatId: String, msgId: String, question: String, options: List<String>, multi: Boolean,
+        ): String = ""
+        fun sendSticker(chatId: String, msgId: String, path: String, quoted: MessageRow?): String =
+            sendImage(chatId, msgId, path, "", quoted, false)
+        fun votePoll(msg: MessageRow, poll: Poll, picked: Set<Int>, stamp: Long): Boolean = false
+        fun canSendPoll(chatId: String): Boolean = true
+        fun voteStamp(msg: MessageRow): Long = System.currentTimeMillis() / 1000
+        fun canClosePoll(msg: MessageRow): Boolean = false
+        fun closePoll(msg: MessageRow): Boolean = false
+        val pollVotersVisible: Boolean get() = true
+
+        fun groupDetails(chatId: String): GroupDetails? = null
+        fun createGroup(name: String, memberIds: List<String>): String = ""
+        fun changeMembers(chatId: String, ids: List<String>, change: MemberChange): List<String>? = null
+        fun setGroupName(chatId: String, name: String): Boolean = false
+        fun setGroupDescription(chatId: String, text: String): Boolean = false
+        fun setGroupPhoto(chatId: String, jpegPath: String): Boolean = false
+        fun setGroupFlag(chatId: String, flag: GroupFlag, on: Boolean): Boolean = false
+        fun inviteLink(chatId: String, reset: Boolean): String = ""
+        fun disableInviteLink(chatId: String): Boolean = false
+        val inviteLinkOptional: Boolean get() = false
+        fun linkPreview(link: String): GroupLink? = null
+        fun joinByLink(link: String): JoinResult = JoinResult.Failed
+        val groupPhotoSupported: Boolean get() = false
+        fun canAddToGroup(id: String): Boolean = true
+    }
+
+    private fun memberName(names: Map<String, String>, chatId: String, id: String): String =
+        names[chatId]?.takeIf { it.isNotEmpty() }
+            ?: names[id]?.takeIf { it.isNotEmpty() }
+            ?: if (isPhoneId(chatId)) phoneLabel(chatId) else chatId.substringBefore("@").removePrefix(Signal.PREFIX)
+
+    private fun parseGroup(json: String): GroupDetails? {
+        val names = db.contactNames()
+        return Groups.parse(json) { chat, id -> memberName(names, chat, id) }
     }
 
     private fun protoExecutor(chatId: String) =
@@ -314,7 +353,9 @@ object Bridge : EventListener {
     private val WA_VIEW_ONCE = setOf("image", "video", "audio")
     private val TG_VIEW_ONCE = setOf("image", "video")
 
-    private fun proto(chatId: String): Protocol = when (Accounts.ofChat(chatId).proto) {
+    private fun proto(chatId: String): Protocol = transport(Accounts.ofChat(chatId).proto)
+
+    private fun transport(protoName: String): Protocol = when (protoName) {
         ProtoPicker.TG -> TgTransport
         ProtoPicker.SG -> SgTransport
         else -> WaTransport
@@ -401,6 +442,7 @@ object Bridge : EventListener {
         override fun isHistoryExhausted(chatId: String) = true
         override fun seekMessage(chatId: String, target: String, from: MessageRow, maxPages: Int) {}
         override fun syncAllHistory(chatId: String) = false
+        override val canSyncAllHistory get() = false
         override fun syncAllProgress(chatId: String) = -1
         override fun exportChat(chatId: String, uri: android.net.Uri): Boolean {
             if (!sgExporting.add(chatId)) return false
@@ -424,6 +466,37 @@ object Bridge : EventListener {
         override val consumesStagingInput = false
 
         override fun viewOnceKinds(chatId: String) = emptySet<String>()
+
+        override fun sendPoll(
+            chatId: String, msgId: String, question: String, options: List<String>, multi: Boolean,
+        ): String = Wmbridge.signalSendPoll(chatId, msgId, question, options.joinToString(Poll.SEP), multi)
+
+        override fun votePoll(msg: MessageRow, poll: Poll, picked: Set<Int>, stamp: Long): Boolean =
+            Wmbridge.signalVotePoll(
+                msg.chatId, msg.id, if (msg.fromMe) Signal.selfId() else msg.senderId,
+                picked.sorted().joinToString(","), stamp,
+            )
+
+        override fun voteStamp(msg: MessageRow): Long =
+            db.pollVoteStamp(msg.chatId, msg.id, Signal.selfId()) + 1
+
+        override fun canClosePoll(msg: MessageRow) = msg.fromMe
+        override fun closePoll(msg: MessageRow) = Wmbridge.signalEndPoll(msg.chatId, msg.id)
+
+        override fun groupDetails(chatId: String) = parseGroup(Wmbridge.signalGroupDetails(chatId))
+        override fun createGroup(name: String, memberIds: List<String>) =
+            Wmbridge.signalCreateGroup(name, memberIds.joinToString(","))
+        override fun changeMembers(chatId: String, ids: List<String>, change: MemberChange) =
+            Groups.failedIds(Wmbridge.signalChangeGroupMembers(chatId, ids.joinToString(","), change.wire))
+        override fun setGroupName(chatId: String, name: String) = Wmbridge.signalSetGroupName(chatId, name)
+        override fun setGroupDescription(chatId: String, text: String) =
+            Wmbridge.signalSetGroupDescription(chatId, text)
+        override fun setGroupFlag(chatId: String, flag: GroupFlag, on: Boolean) =
+            Wmbridge.signalSetGroupFlag(chatId, flag.wire, on)
+        override fun inviteLink(chatId: String, reset: Boolean) = Wmbridge.signalGroupInviteLink(chatId, reset)
+        override fun disableInviteLink(chatId: String) = Wmbridge.signalDisableInviteLink(chatId)
+        override val inviteLinkOptional get() = true
+        override fun canAddToGroup(id: String) = !Signal.isPniId(id)
     }
 
 
@@ -556,6 +629,17 @@ object Bridge : EventListener {
             done(connId >= 0 && Wmbridge.leaveChat(connId, chatId))
 
         override fun react(msg: MessageRow, emoji: String) {
+            if (isNewsletterId(msg.chatId)) {
+                var serverId = db.serverIdOf(msg.chatId, msg.id)
+                if (serverId == 0L) {
+                    Wmbridge.fetchNewsletterPage(connId, msg.chatId, 0, NEWSLETTER_REFRESH.toLong())
+                    serverId = db.serverIdOf(msg.chatId, msg.id)
+                }
+                if (!Wmbridge.newsletterReact(connId, msg.chatId, serverId, emoji)) {
+                    toastUi(R.string.channel_react_failed)
+                }
+                return
+            }
             if (!Wmbridge.sendReaction(connId, msg.chatId, msg.id, msg.senderId, msg.fromMe, emoji)) {
                 Log.w(TAG, "reaction failed for chat ${msg.chatId}")
             }
@@ -575,7 +659,22 @@ object Bridge : EventListener {
 
         private val contactSweepDone = HashSet<String>()
 
+        override fun openChat(chatId: String) {
+            if (!isNewsletterId(chatId) || connId < 0) return
+            if (System.currentTimeMillis() < (liveUntil[chatId] ?: 0L)) return
+            mediaExecutor.execute {
+                val seconds = Wmbridge.newsletterOpen(connId, chatId)
+                if (seconds > 0) liveUntil[chatId] = System.currentTimeMillis() + seconds * 1000
+            }
+        }
+
+        private val liveUntil = ConcurrentHashMap<String, Long>()
+
         override fun requestInitialHistory(chatId: String) {
+            if (isNewsletterId(chatId)) {
+                mediaExecutor.execute { if (db.messageCount(chatId) < INITIAL_HISTORY_MIN) newsletterPage(chatId) }
+                return
+            }
             executor.execute {
                 if (db.messageCount(chatId) < INITIAL_HISTORY_MIN) requestHistoryPageWa(chatId)
                 if (contactSweepDone.add(chatId)) {
@@ -588,6 +687,10 @@ object Bridge : EventListener {
         }
 
         override fun requestHistoryPage(chatId: String) {
+            if (isNewsletterId(chatId)) {
+                mediaExecutor.execute { newsletterPage(chatId) }
+                return
+            }
             executor.execute { requestHistoryPageWa(chatId) }
         }
 
@@ -639,22 +742,58 @@ object Bridge : EventListener {
 
         override fun viewOnceKinds(chatId: String) = WA_VIEW_ONCE
 
-        override fun groupMembers(chatId: String): List<Member> {
-            if (connId < 0) return emptyList()
-            val names = db.contactNames()
-            return Wmbridge.getGroupMembers(connId, chatId).lineSequence().mapNotNull { line ->
-                val parts = line.split('\t')
-                if (parts.size < 2 || parts[0].isEmpty()) return@mapNotNull null
-                val name = names[parts[0]]?.takeIf { it.isNotEmpty() }
-                    ?: names[parts[1]]?.takeIf { it.isNotEmpty() }
-                    ?: if (isPhoneId(parts[0])) phoneLabel(parts[0])
-                    else parts[0].substringBefore("@")
-                Member(parts[0], parts[1], name)
-            }.toList()
-        }
 
         override fun canPost(chatId: String): Boolean =
             !isNewsletterId(chatId) || (connId >= 0 && Wmbridge.newsletterCanPost(connId, chatId))
+
+        override fun sendPoll(
+            chatId: String, msgId: String, question: String, options: List<String>, multi: Boolean,
+        ): String = Wmbridge.sendPoll(connId, chatId, msgId, question, options.joinToString(Poll.SEP), multi)
+
+        override fun sendSticker(chatId: String, msgId: String, path: String, quoted: MessageRow?): String {
+            val (qid, qtext, qsender) = quoteArgs(quoted)
+            val shape = Stickers.shape(path)
+            return Wmbridge.sendStickerMessage(
+                connId, chatId, msgId, path, shape.width.toLong(), shape.height.toLong(), shape.animated,
+                qid, qtext, qsender,
+            )
+        }
+
+        override fun groupDetails(chatId: String) =
+            if (connId < 0) null else parseGroup(Wmbridge.getGroupDetails(connId, chatId))
+        override fun createGroup(name: String, memberIds: List<String>) =
+            if (connId < 0) "" else Wmbridge.createGroup(connId, name, memberIds.joinToString(","))
+        override fun changeMembers(chatId: String, ids: List<String>, change: MemberChange) =
+            if (connId < 0) null
+            else Groups.failedIds(Wmbridge.changeGroupMembers(connId, chatId, ids.joinToString(","), change.wire))
+        override fun setGroupName(chatId: String, name: String) =
+            connId >= 0 && Wmbridge.setGroupName(connId, chatId, name)
+        override fun setGroupDescription(chatId: String, text: String) =
+            connId >= 0 && Wmbridge.setGroupDescription(connId, chatId, text)
+        override fun setGroupPhoto(chatId: String, jpegPath: String) =
+            connId >= 0 && Wmbridge.setGroupPhoto(connId, chatId, jpegPath)
+        override fun setGroupFlag(chatId: String, flag: GroupFlag, on: Boolean) =
+            connId >= 0 && Wmbridge.setGroupFlag(connId, chatId, flag.wire, on)
+        override fun inviteLink(chatId: String, reset: Boolean) =
+            if (connId < 0) "" else Wmbridge.groupInviteLink(connId, chatId, reset)
+        override fun linkPreview(link: String) = when {
+            connId < 0 -> null
+            link.contains("/channel/") -> Groups.linkInfo(Wmbridge.channelLinkPreview(connId, link))
+            else -> Groups.linkInfo(Wmbridge.groupLinkPreview(connId, link))
+        }
+        override fun joinByLink(link: String) = when {
+            connId < 0 -> JoinResult.Failed
+            link.contains("/channel/") -> JoinResult.of(Wmbridge.followChannelLink(connId, link))
+            else -> JoinResult.of(Wmbridge.joinGroupLink(connId, link))
+        }
+        override val groupPhotoSupported get() = true
+        override fun canAddToGroup(id: String) = isPhoneId(id)
+
+        override fun votePoll(msg: MessageRow, poll: Poll, picked: Set<Int>, stamp: Long): Boolean =
+            connId >= 0 && Wmbridge.votePoll(
+                connId, msg.chatId, msg.id, msg.senderId, msg.fromMe,
+                picked.sorted().joinToString(Poll.SEP) { poll.options[it] },
+            )
 
         override fun peerInfo(chatId: String): PeerInfo {
             val phone = if (isPhoneId(chatId)) phoneLabel(chatId)
@@ -774,19 +913,39 @@ object Bridge : EventListener {
         override fun viewOnceKinds(chatId: String): Set<String> =
             if (isGroupId(chatId) || isTgSelfChat(chatId)) emptySet() else TG_VIEW_ONCE
 
-        override fun groupMembers(chatId: String): List<Member> {
-            val names = db.contactNames()
-            var budget = TG_NAME_LOOKUPS
-            return Tg.groupMembers(chatId).map { id ->
-                var name = names[id].orEmpty()
-                if (name.isEmpty() && budget > 0) {
-                    val looked = Tg.cacheUser(id)
-                    budget = if (looked == null) 0 else budget - 1
-                    name = looked.orEmpty()
-                }
-                Member(id, id, name.ifEmpty { id.removePrefix(Tg.PREFIX) })
-            }
+
+        override fun sendPoll(
+            chatId: String, msgId: String, question: String, options: List<String>, multi: Boolean,
+        ): String = Tg.sendPoll(chatId, question, options, multi)
+
+        override fun votePoll(msg: MessageRow, poll: Poll, picked: Set<Int>, stamp: Long): Boolean =
+            Tg.votePoll(msg.chatId, msg.id, picked)
+
+        override fun canClosePoll(msg: MessageRow) = msg.fromMe
+        override fun closePoll(msg: MessageRow) = Tg.stopPoll(msg.chatId, msg.id)
+        override val pollVotersVisible get() = false
+        override fun canSendPoll(chatId: String) =
+            isGroupId(chatId) || isTgSelfChat(chatId) || Tg.isBot(chatId)
+
+        override fun groupMembers(chatId: String) = Tg.groupMembers(chatId)
+
+        override fun sendSticker(chatId: String, msgId: String, path: String, quoted: MessageRow?): String {
+            val shape = Stickers.shape(path)
+            return Tg.sendSticker(chatId, path, shape.width, shape.height, quoted?.id ?: "")
         }
+
+        override fun groupDetails(chatId: String) = Tg.groupDetails(chatId)
+        override fun createGroup(name: String, memberIds: List<String>) = Tg.createGroup(name, memberIds)
+        override fun changeMembers(chatId: String, ids: List<String>, change: MemberChange) =
+            Tg.changeMembers(chatId, ids, change)
+        override fun setGroupName(chatId: String, name: String) = Tg.setGroupName(chatId, name)
+        override fun setGroupDescription(chatId: String, text: String) = Tg.setGroupDescription(chatId, text)
+        override fun setGroupPhoto(chatId: String, jpegPath: String) = Tg.setGroupPhoto(chatId, jpegPath)
+        override fun setGroupFlag(chatId: String, flag: GroupFlag, on: Boolean) = Tg.setGroupFlag(chatId, flag, on)
+        override fun inviteLink(chatId: String, reset: Boolean) = Tg.inviteLink(chatId, reset)
+        override fun linkPreview(link: String) = Tg.linkPreview(link)
+        override fun joinByLink(link: String) = Tg.joinByLink(link)
+        override val groupPhotoSupported get() = true
 
         override fun peerInfo(chatId: String): PeerInfo {
             val info = Tg.peerInfo(chatId) ?: return PeerInfo("", "", "")
@@ -818,6 +977,14 @@ object Bridge : EventListener {
 
     fun startQrLogin() = executor.execute { Wmbridge.startLogin(connId) }
 
+    fun setFullHistoryOnLink(on: Boolean, restart: Boolean) = executor.execute {
+        Wmbridge.setFullHistoryOnLink(on)
+        if (restart) {
+            Wmbridge.stopLogin(connId)
+            Wmbridge.startLogin(connId)
+        }
+    }
+
     fun stopLogin() = executor.execute { Wmbridge.stopLogin(connId) }
 
     fun requestPairCode(phone: String) = Thread {
@@ -845,6 +1012,7 @@ object Bridge : EventListener {
         chatId: String, msgId: String, text: String, msgType: String = "",
         filePath: String = "", quoted: MessageRow? = null,
         latitude: Double = 0.0, longitude: Double = 0.0, armWatchdog: Boolean = true,
+        poll: Poll? = null,
     ): MessageRow {
         val row = MessageRow(
             id = msgId, chatId = chatId, senderId = selfIdOf(chatId), text = text,
@@ -856,7 +1024,7 @@ object Bridge : EventListener {
             quotedType = quoted?.msgType ?: "",
             latitude = latitude, longitude = longitude, sendPending = true,
         )
-        db.stageOutgoing(row)
+        db.stageOutgoing(row, poll)
         db.bumpChat(chatId, row.timeSent)
         sendQueued.add(msgKey(chatId, msgId))
         if (armWatchdog) armSendWatchdog(row)
@@ -981,7 +1149,7 @@ object Bridge : EventListener {
     fun canEditCaption(msg: MessageRow): Boolean = proto(msg.chatId).canEditCaption(msg)
 
     fun canDeleteForEveryone(msg: MessageRow): Boolean = msg.fromMe &&
-        msg.msgType !in MEMBER_EVENT_TYPES &&
+        msg.msgType !in SYSTEM_TYPES &&
         System.currentTimeMillis() / 1000 - msg.timeSent < proto(msg.chatId).revokeWindowSeconds
 
     internal fun toastUi(resId: Int) {
@@ -1201,6 +1369,7 @@ object Bridge : EventListener {
 
     private fun canResend(msg: MessageRow): Boolean {
         if (msg.msgType in NEEDS_LOCAL_FILE && !fileOnDisk(msg)) return false
+        if (msg.msgType == "poll" && msg.pollData == null) return false
         if (msg.msgType == "contact" && msg.text.lines().count { it.isNotBlank() } < 2) return false
         return true
     }
@@ -1237,7 +1406,8 @@ object Bridge : EventListener {
         p: Protocol, target: String, msgId: String, m: MessageRow, quoted: MessageRow?,
         mentions: List<Mention>,
     ): String = when (m.msgType) {
-        "image", "sticker" -> p.sendImage(target, msgId, m.filePath, m.text, quoted, false)
+        "image" -> p.sendImage(target, msgId, m.filePath, m.text, quoted, false)
+        "sticker" -> p.sendSticker(target, msgId, m.filePath, quoted)
         in VIDEO_TYPES -> p.sendVideo(target, msgId, m.filePath, m.text, quoted, false)
         "gif" -> p.sendGif(target, msgId, m.filePath, m.text, quoted)
         "audio" -> p.sendAudio(
@@ -1252,6 +1422,7 @@ object Bridge : EventListener {
             val card = m.text.lines().filter { it.isNotBlank() }
             p.sendContact(target, msgId, card.first(), card.drop(1))
         }
+        "poll" -> m.pollData?.let { p.sendPoll(target, msgId, m.text, it.options, it.multi) }.orEmpty()
         else -> p.sendText(target, msgId, m.text, quoted, mentions)
     }
 
@@ -1345,6 +1516,104 @@ object Bridge : EventListener {
             }
         }
 
+    fun sendPoll(chatId: String, question: String, options: List<String>, multi: Boolean) =
+        stageExecutor.execute {
+            val poll = Poll(options, multi, closed = false, counts = null, votes = emptyMap())
+            val row = stage(chatId, mintId(chatId), question, "poll", poll = poll)
+            protoExecutor(chatId).execute {
+                runSend(row) { wire -> proto(chatId).sendPoll(chatId, wire, question, options, multi) }
+            }
+        }
+
+    fun votePoll(msg: MessageRow, poll: Poll, picked: Set<Int>) = protoExecutor(msg.chatId).execute {
+        val self = selfIdOf(msg.chatId)
+        val previous = poll.chosenBy(self)
+        val p = proto(msg.chatId)
+        val stamp = p.voteStamp(msg)
+        db.upsertPollVote(msg.chatId, msg.id, self, picked.sorted().joinToString(","), stamp)
+        notifyChatRow(msg.chatId, msg.id)
+        if (!p.votePoll(msg, poll, picked, stamp)) {
+            db.upsertPollVote(msg.chatId, msg.id, self, previous.sorted().joinToString(","), stamp)
+            notifyChatRow(msg.chatId, msg.id)
+            toastUi(R.string.poll_vote_failed)
+        }
+    }
+
+    fun canClosePoll(msg: MessageRow): Boolean = proto(msg.chatId).canClosePoll(msg)
+
+    fun closePoll(msg: MessageRow) = protoExecutor(msg.chatId).execute {
+        if (proto(msg.chatId).closePoll(msg)) {
+            db.closePoll(msg.chatId, msg.id)
+            notifyChatRow(msg.chatId, msg.id)
+        } else {
+            toastUi(R.string.poll_close_failed)
+        }
+    }
+
+    fun pollVotersVisible(chatId: String): Boolean = proto(chatId).pollVotersVisible
+
+    fun canSendPoll(chatId: String): Boolean = proto(chatId).canSendPoll(chatId)
+
+    fun sendSticker(chatId: String, libraryPath: String, quoted: MessageRow? = null) =
+        stageExecutor.execute {
+            val ctx = appContext ?: return@execute
+            val copy = ctx.stagingFile("sticker", "sticker.webp")
+            if (runCatching { java.io.File(libraryPath).copyTo(copy, overwrite = true) }.isFailure) {
+                toastUi(R.string.sticker_send_failed)
+                return@execute
+            }
+            db.touchSticker(libraryPath)
+            val row = stage(chatId, mintId(chatId), "", "sticker", copy.absolutePath, quoted)
+            mediaExecutor.execute {
+                sendMediaBlocking(row) { p, id -> p.sendSticker(chatId, id, copy.absolutePath, quoted) }
+            }
+        }
+
+    fun groupDetails(chatId: String): GroupDetails? = proto(chatId).groupDetails(chatId)
+
+    fun createGroup(protoName: String, name: String, memberIds: List<String>): String =
+        transport(protoName).createGroup(name, memberIds).also {
+            if (it.isNotEmpty()) {
+                onContact(it, name, "", isSelf = false, isGroup = true, isSaved = false)
+                onChat(it, name, 0, false, System.currentTimeMillis() / 1000)
+            }
+        }
+
+    fun canAddToGroup(protoName: String, id: String): Boolean = transport(protoName).canAddToGroup(id)
+
+    fun changeMembers(chatId: String, ids: List<String>, change: MemberChange): List<String>? =
+        proto(chatId).changeMembers(chatId, ids, change)
+
+    fun setGroupName(chatId: String, name: String): Boolean =
+        proto(chatId).setGroupName(chatId, name).also {
+            if (it) {
+                db.renameChat(chatId, name)
+                db.upsertContact(chatId, name, "", isSelf = false, isGroup = true, isSaved = false)
+                notifyChatsChanged()
+            }
+        }
+
+    fun setGroupDescription(chatId: String, text: String): Boolean =
+        proto(chatId).setGroupDescription(chatId, text)
+
+    fun groupPhotoSupported(chatId: String): Boolean = proto(chatId).groupPhotoSupported
+
+    fun setGroupPhoto(chatId: String, jpegPath: String): Boolean =
+        proto(chatId).setGroupPhoto(chatId, jpegPath)
+
+    fun setGroupFlag(chatId: String, flag: GroupFlag, on: Boolean): Boolean =
+        proto(chatId).setGroupFlag(chatId, flag, on)
+
+    fun inviteLink(chatId: String, reset: Boolean): String = proto(chatId).inviteLink(chatId, reset)
+
+    fun inviteLinkOptional(chatId: String): Boolean = proto(chatId).inviteLinkOptional
+
+    fun disableInviteLink(chatId: String): Boolean = proto(chatId).disableInviteLink(chatId)
+
+    fun linkPreview(protoName: String, link: String): GroupLink? = transport(protoName).linkPreview(link)
+
+    fun joinByLink(protoName: String, link: String): JoinResult = transport(protoName).joinByLink(link)
+
     fun sendContact(chatId: String, name: String, numbers: List<String>) =
         stageExecutor.execute {
             val body = (listOf(name) + numbers).joinToString("\n")
@@ -1431,12 +1700,14 @@ object Bridge : EventListener {
         targetChatIds: List<String>, messages: List<MessageRow>, onDone: (Boolean) -> Unit,
     ) = forwardExecutor.execute {
         val sendable = messages.filter { fetchable(it) }
+        val pollTargets = targetChatIds.filter { canSendPoll(it) }.toSet()
         val staged = ArrayList<Pair<MessageRow, MessageRow>>(targetChatIds.size * sendable.size)
         for (target in targetChatIds) {
             for (m in sendable) {
+                if (m.msgType == "poll" && target !in pollTargets) continue
                 staged.add(m to stage(
                     target, mintId(target), m.text, m.msgType, m.filePath,
-                    latitude = m.latitude, longitude = m.longitude, armWatchdog = false
+                    latitude = m.latitude, longitude = m.longitude, armWatchdog = false, poll = m.pollData,
                 ))
             }
         }
@@ -1737,7 +2008,7 @@ object Bridge : EventListener {
         if (chatId in historyExhausted) { endSyncAll(chatId, complete = true); return }
         val anchor = historyAnchor[chatId]
             ?: db.oldestMessage(chatId)?.let { Anchor(it.id, it.timeSent, it.fromMe) }
-        if (anchor == null) { endSyncAll(chatId, complete = false); return }
+        if (anchor == null) { endSyncAll(chatId, complete = true); return }
         historyAnchor[chatId] = anchor
         if (sendHistoryPage(chatId, anchor, forExport = false) == null &&
             retryIfBusy && syncAllChat == chatId
@@ -2019,11 +2290,7 @@ object Bridge : EventListener {
         main.post { onResult(ok) }
     }
 
-    private const val TG_NAME_LOOKUPS = 50
-
-    class Member(val chatId: String, val mentionId: String, val name: String)
-
-    fun groupMembers(chatId: String): List<Member> {
+    fun groupMembers(chatId: String): List<GroupMember> {
         if (!isGroupId(chatId)) return emptyList()
         return proto(chatId).groupMembers(chatId).sortedBy { it.name.lowercase() }
     }
@@ -2411,6 +2678,62 @@ object Bridge : EventListener {
         notifyChatRow(chatId, msgId)
     }
 
+    override fun onPoll(chatId: String, msgId: String, options: String, multi: Boolean) {
+        if (wiping) return
+        val list = options.split(Poll.SEP)
+        db.setPollOptions(chatId, msgId, list, multi)
+        db.resolvePollHashes(chatId, msgId, list)
+        notifyChatRow(chatId, msgId)
+    }
+
+    override fun onPollVote(
+        chatId: String, pollId: String, voterId: String, choices: String, votedAt: Long,
+    ) {
+        if (wiping) return
+        val resolved = db.pollOptions(chatId, pollId)?.let { Poll.resolveChoices(it, choices) } ?: choices
+        db.upsertPollVote(chatId, pollId, voterId, resolved, votedAt)
+        notifyChatRow(chatId, pollId)
+    }
+
+    override fun onServerId(chatId: String, msgId: String, serverId: Long) {
+        if (wiping) return
+        db.setServerId(chatId, msgId, serverId)
+    }
+
+    override fun onReactionCounts(chatId: String, msgId: String, serverId: Long, counts: String) {
+        if (wiping) return
+        val id = msgId.ifEmpty { db.messageIdByServerId(chatId, serverId) ?: return }
+        val parsed = counts.split(',').mapNotNull { entry ->
+            val emoji = entry.substringBeforeLast('=', "")
+            val n = entry.substringAfterLast('=').toIntOrNull() ?: 0
+            if (emoji.isEmpty() || n <= 0) null else emoji to n
+        }
+        if (db.replaceCountReactions(chatId, id, parsed)) notifyChatRow(chatId, id)
+    }
+
+    private val newsletterBusy = ConcurrentHashMap.newKeySet<String>()
+
+    private fun newsletterPage(chatId: String) {
+        if (connId < 0 || chatId in historyExhausted || !newsletterBusy.add(chatId)) return
+        try {
+            val before = db.oldestServerId(chatId)
+            val n = Wmbridge.fetchNewsletterPage(connId, chatId, before, NEWSLETTER_PAGE.toLong())
+            if (n >= 0 && n < NEWSLETTER_PAGE && (before > 0 || n == 0L)) historyExhausted.add(chatId)
+            notifyChat(chatId)
+        } finally {
+            newsletterBusy.remove(chatId)
+        }
+    }
+
+    private const val NEWSLETTER_PAGE = 50
+    private const val NEWSLETTER_REFRESH = 100
+
+    override fun onPollClosed(chatId: String, msgId: String) {
+        if (wiping) return
+        db.closePoll(chatId, msgId)
+        notifyChatRow(chatId, msgId)
+    }
+
     override fun onFileDownloaded(chatId: String, msgId: String, filePath: String, status: Long) {
         if (wiping) return
         var target = chatId
@@ -2604,6 +2927,10 @@ object Bridge : EventListener {
 
     internal fun notifyTgAuth(state: String, message: String) =
         notifyUi { it.onTgAuth(state, message) }
+
+    internal fun notifyFullSync(proto: String) = notifyUi { it.onFullSyncProgress(proto) }
+
+    fun canSyncAllHistory(proto: String): Boolean = transport(proto).canSyncAllHistory
 
     internal fun notifyAccountState(proto: String, state: String) =
         notifyUi { it.onAccountState(proto, state) }

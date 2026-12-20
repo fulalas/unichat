@@ -83,6 +83,10 @@ class LoginActivity : BaseActivity(), Bridge.UiListener {
 
         Accounts.ALL.filterNot { it.isLinked() }.forEach { pending.add(it.proto) }
         panels[ProtoPicker.WA] = findViewById(R.id.waPanel)
+        Bridge.setFullHistoryOnLink(false, restart = false)
+        findViewById<android.widget.CheckBox>(R.id.fullHistory).setOnCheckedChangeListener { _, on ->
+            Bridge.setFullHistoryOnLink(on, restart = qrStarted)
+        }
         panels[ProtoPicker.TG] = findViewById(R.id.tgPanel)
         buildTabs()
         wireWhatsApp()
@@ -165,6 +169,7 @@ class LoginActivity : BaseActivity(), Bridge.UiListener {
                 return@setOnClickListener
             }
             pairButton.isEnabled = false
+            findViewById<android.widget.CheckBox>(R.id.fullHistory).isEnabled = false
             statusText.text = getString(R.string.pair_requesting)
             Bridge.requestPairCode(phone)
         }
@@ -268,6 +273,7 @@ class LoginActivity : BaseActivity(), Bridge.UiListener {
     override fun onPairError(proto: String, code: String) {
         if (proto != ProtoPicker.WA) return
         pairButton.isEnabled = true
+        if (lastPairCode.isEmpty()) findViewById<android.widget.CheckBox>(R.id.fullHistory).isEnabled = true
         val message = when {
             code == "short" -> getString(R.string.pair_phone_too_short)
             code == "international" -> getString(R.string.pair_phone_not_international)

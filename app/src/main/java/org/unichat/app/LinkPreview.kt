@@ -401,9 +401,7 @@ object LinkPreview {
     }
 
     private fun fileNameFor(url: String): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
-        return digest.take(32) + ".img"
+        return sha256Hex(url.toByteArray()).take(32) + ".img"
     }
 
     private fun readBinary(url: String): ByteArray? {
