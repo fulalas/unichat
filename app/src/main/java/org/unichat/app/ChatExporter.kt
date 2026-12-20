@@ -37,6 +37,10 @@ object ChatExporter {
             !isGroup -> chatName
             else -> senderLabel(names, m.senderId, m.senderName)
         }
+        if (m.msgType in EVENT_TYPES) {
+            val actor = eventActor(context, m.fromMe, isGroup, m.senderId, m.chatId, sender)
+            return "$stamp - " + eventLabel(context, m.msgType, m.text, actor)
+        }
         val detail = when (m.msgType) {
             "audio" -> m.text
             "location" -> m.coordinates()

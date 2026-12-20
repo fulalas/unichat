@@ -2637,7 +2637,8 @@ func handleGroupEvent(c *conn, evt *events.GroupInfo) {
 		if sender == "" {
 			sender = chatId
 		}
-		c.listener.OnMessage(chatId, msgId, sender, text, c.isSelf(sender), timeSent, true, msgType,
+		isRead := msgType != "left" && msgType != "removed"
+		c.listener.OnMessage(chatId, msgId, sender, text, c.isSelf(sender), timeSent, isRead, msgType,
 			"", 0, 0, 0, false, false, "", "", "", "", false)
 	}
 	lineId := func(msgType, key string) string { return fmt.Sprintf("%s-%d-%s", msgType, timeSent, key) }

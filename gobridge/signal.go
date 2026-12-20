@@ -885,7 +885,7 @@ func (c *sgConn) handleGroupLeave(
 	}
 	c.listener.OnMessage(
 		chatID, fmt.Sprintf("%d", msg.GetTimestamp()), senderID, text,
-		fromMe, timeSent, true, msgType, "", 0, 0, 0, false, false, "", "", "", "", false,
+		fromMe, timeSent, false, msgType, "", 0, 0, 0, false, false, "", "", "", "", false,
 	)
 }
 

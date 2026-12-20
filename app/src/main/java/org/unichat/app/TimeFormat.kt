@@ -1,6 +1,9 @@
 package org.unichat.app
 
 import android.content.Context
+import android.icu.text.MeasureFormat
+import android.icu.util.Measure
+import android.icu.util.MeasureUnit
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -58,6 +61,22 @@ object TimeFormat {
     fun duration(seconds: Int): String =
         if (seconds < 3600) mmss(seconds)
         else "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
+
+    private val TTL_UNITS = listOf(
+        31536000 to MeasureUnit.YEAR,
+        2678400 to MeasureUnit.MONTH,
+        604800 to MeasureUnit.WEEK,
+        86400 to MeasureUnit.DAY,
+        3600 to MeasureUnit.HOUR,
+        60 to MeasureUnit.MINUTE,
+    )
+
+    fun ttl(context: Context, seconds: Int): String {
+        val (size, unit) = TTL_UNITS.firstOrNull { (size, _) -> seconds >= size && seconds % size == 0 }
+            ?: (1 to MeasureUnit.SECOND)
+        return MeasureFormat.getInstance(context.resources.configuration.locales[0], MeasureFormat.FormatWidth.WIDE)
+            .format(Measure(seconds / size, unit))
+    }
 
     fun parseSeconds(text: String): Int {
         val parts = text.split(":")

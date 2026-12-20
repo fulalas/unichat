@@ -19,6 +19,9 @@ object Tg {
     private const val MEMBER_PAGE = 200
     private const val NAME_LOOKUPS = 50
     private const val REACTION_PAGE = 50
+    private val CAMEL_HUMP = Regex("(?<=[a-z])(?=[A-Z])")
+    private val PLACEHOLDER_FIELDS =
+        listOf("text", "caption", "title", "name", "button_text", "comment", "dapp_name", "emoji")
     const val ANON_REACTOR_PREFIX = "tg:r:"
 private const val UNREAD_REACTION_PAGE = 100
 
@@ -631,7 +634,48 @@ private const val UNREAD_REACTION_PAGE = 100
                 msgType = "poll"
                 text = content.optJSONObject("poll")?.let { pollText(it.opt("question")) }.orEmpty()
             }
-            "messageChatChangeTitle" -> text = "· " + content.optString("title")
+            "messageBasicGroupChatCreate", "messageSupergroupChatCreate" -> {
+                msgType = "created"
+                text = content.optString("title")
+            }
+            "messageChatChangeTitle" -> {
+                msgType = "renamed"
+                text = content.optString("title")
+            }
+            "messageChatChangePhoto" -> msgType = "photo"
+            "messageChatDeletePhoto" -> msgType = "photo_removed"
+            "messageChatAddMembers" -> {
+                val members = userIds(content.optJSONArray("member_user_ids"))
+                if (members == listOf(senderId)) msgType = "joined"
+                else { msgType = "added"; text = members.joinToString(",") }
+            }
+            "messageChatJoinByLink", "messageChatJoinByRequest", "messageChatJoinFromCommunity" ->
+                msgType = "joined"
+            "messageChatUpgradeTo", "messageChatUpgradeFrom" -> msgType = "upgraded"
+            "messagePinMessage" -> msgType = "pinned"
+            "messageScreenshotTaken" -> msgType = "screenshot"
+            "messageContactRegistered" -> msgType = "contact_joined"
+            "messageChatSetMessageAutoDeleteTime" -> {
+                val ttl = content.optInt("message_auto_delete_time")
+                msgType = if (ttl > 0) "autodelete" else "autodelete_off"
+                text = ttl.toString()
+            }
+            "messageVideoChatStarted" -> msgType = "videochat_started"
+            "messageVideoChatScheduled" -> msgType = "videochat_scheduled"
+            "messageVideoChatEnded" -> {
+                msgType = "videochat_ended"
+                text = content.optInt("duration").toString()
+            }
+            "messageInviteVideoChatParticipants" -> {
+                msgType = "videochat_invite"
+                text = userIds(content.optJSONArray("user_ids")).joinToString(",")
+            }
+            "messageChatSetTheme" -> msgType = "theme"
+            "messageChatSetBackground" -> msgType = "wallpaper"
+            "messageCustomServiceAction" -> {
+                msgType = "custom"
+                text = content.optString("text")
+            }
             "messageChatDeleteMember" -> {
                 val member = idFor(content.optLong("user_id"))
                 if (member == senderId) msgType = "left"
@@ -848,8 +892,19 @@ private const val UNREAD_REACTION_PAGE = 100
         Bridge.storeThumbnail(chatId, msgId, bytes)
     }
 
-    private fun placeholderFor(content: JSONObject): String =
-        "[" + content.optString("@type").removePrefix("message") + "]"
+    private fun userIds(arr: JSONArray?): List<String> {
+        arr ?: return emptyList()
+        return (0 until arr.length()).map { idFor(arr.getLong(it)) }
+    }
+
+    private fun placeholderFor(content: JSONObject): String {
+        val name = content.optString("@type").removePrefix("message")
+            .replace(CAMEL_HUMP, " ").lowercase().replaceFirstChar { it.uppercase() }
+        val detail = PLACEHOLDER_FIELDS.firstNotNullOfOrNull { key ->
+            pollText(content.opt(key)).takeIf { it.isNotBlank() }
+        }
+        return if (detail == null) "[$name]" else "[$name: $detail]"
+    }
 
     private fun localPathOf(msg: JSONObject, content: JSONObject): String? {
         val file = fileOf(content) ?: return null

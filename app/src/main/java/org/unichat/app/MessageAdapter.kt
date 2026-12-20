@@ -345,6 +345,7 @@ class MessageAdapter(
         val dateHeader: TextView = view.findViewById(R.id.dateHeader)
         val row: FrameLayout = view.findViewById(R.id.messageRow)
         val bubble: LinearLayout = view.findViewById(R.id.bubble)
+        val eventLine: TextView = view.findViewById(R.id.eventLine)
         val senderName: TextView = view.findViewById(R.id.senderName)
         val imageFrame: FrameLayout = view.findViewById(R.id.imageFrame)
         val image: ImageView = view.findViewById(R.id.messageImage)
@@ -769,6 +770,21 @@ class MessageAdapter(
             holder.dateHeader.visibility = View.GONE
         }
 
+        val event = msg.msgType in EVENT_TYPES
+        holder.eventLine.visibility = if (event) View.VISIBLE else View.GONE
+        holder.bubble.visibility = if (event) View.GONE else View.VISIBLE
+        if (event) {
+            val actor = eventActor(
+                ctx, msg.fromMe, isGroup, msg.senderId, msg.chatId, senderLabel(names, msg.senderId, msg.senderName),
+            )
+            holder.eventLine.text = eventLabel(ctx, msg.msgType, msg.text, actor)
+            holder.reactionPill.visibility = View.GONE
+            holder.sendFailedBadge.visibility = View.GONE
+            bindGif(holder, msg)
+            ImageLoader.clearAnimating(holder.image)
+            return
+        }
+
         val clock = TimeFormat.clock(msg.timeSent)
         val label = listOfNotNull(
             R.string.edited.takeIf { msg.edited }, R.string.deleted.takeIf { msg.deleted },
@@ -932,7 +948,6 @@ class MessageAdapter(
             }
             in LABEL_ONLY_TYPES -> holder.text.text =
                 previewLabel(ctx, msg.msgType, msg.text, emoji = true)
-            in TEXT_EVENT_TYPES -> holder.text.text = previewLabel(ctx, msg.msgType, msg.text, emoji = true)
             else -> {
                 holder.text.text = highlighted(ctx, msg.text)
                 val emojiCount =

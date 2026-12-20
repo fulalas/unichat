@@ -103,11 +103,7 @@ fun previewLabel(
         "contact" -> labeled("👤", R.string.contact_label,
             text.lineSequence().firstOrNull().orEmpty())
         "poll" -> labeled("📊", R.string.poll_label)
-        in TEXT_EVENT_TYPES -> {
-            val (icon, labelRes) = TEXT_EVENT_TYPES.getValue(msgType)
-            val label = ctx.getString(labelRes, text)
-            if (emoji && icon.isNotEmpty()) "$icon $label" else label
-        }
+        in EVENT_LABELS -> eventLabel(ctx, msgType, text, null)
         in LABEL_ONLY_TYPES -> LABEL_ONLY_TYPES.getValue(msgType).let { (icon, labelRes) -> labeled(icon, labelRes) }
         else -> text
     }
@@ -136,23 +132,67 @@ val LABEL_ONLY_TYPES: Map<String, Pair<String, Int>> = mapOf(
     "livelocation" to ("📍" to R.string.live_location_label),
     "call" to ("📞" to R.string.call_label),
     CALL_LOG_TYPE to ("📞" to R.string.call_label),
-    "left" to ("🚪" to R.string.left_group_label),
-    "joined" to ("👋" to R.string.joined_group_label),
 )
 
-val TEXT_EVENT_TYPES: Map<String, Pair<String, Int>> = mapOf(
-    "removed" to ("🚪" to R.string.removed_members),
-    "added" to ("➕" to R.string.added_members),
-    "promoted" to ("⭐" to R.string.promoted_members),
-    "demoted" to ("" to R.string.demoted_members),
-    "renamed" to ("✏️" to R.string.renamed_group),
+private class EventLabel(val actor: Int?, val anon: Int)
+
+private val EVENT_LABELS: Map<String, EventLabel> = mapOf(
+    "joined" to EventLabel(R.string.ev_joined, R.string.ev_joined_anon),
+    "left" to EventLabel(R.string.ev_left, R.string.ev_left_anon),
+    "added" to EventLabel(R.string.ev_added, R.string.added_members),
+    "removed" to EventLabel(R.string.ev_removed, R.string.removed_members),
+    "promoted" to EventLabel(R.string.ev_promoted, R.string.promoted_members),
+    "demoted" to EventLabel(R.string.ev_demoted, R.string.demoted_members),
+    "renamed" to EventLabel(R.string.ev_renamed, R.string.renamed_group),
+    "created" to EventLabel(R.string.ev_created, R.string.ev_created_anon),
+    "photo" to EventLabel(R.string.ev_photo, R.string.ev_photo_anon),
+    "photo_removed" to EventLabel(R.string.ev_photo_removed, R.string.ev_photo_removed_anon),
+    "pinned" to EventLabel(R.string.ev_pinned, R.string.ev_pinned_anon),
+    "upgraded" to EventLabel(null, R.string.ev_upgraded),
+    "screenshot" to EventLabel(R.string.ev_screenshot, R.string.ev_screenshot_anon),
+    "contact_joined" to EventLabel(R.string.ev_contact_joined, R.string.ev_contact_joined_anon),
+    "autodelete" to EventLabel(R.string.ev_autodelete, R.string.ev_autodelete_anon),
+    "autodelete_off" to EventLabel(R.string.ev_autodelete_off, R.string.ev_autodelete_off_anon),
+    "videochat_started" to EventLabel(R.string.ev_videochat_started, R.string.ev_videochat_started_anon),
+    "videochat_scheduled" to EventLabel(R.string.ev_videochat_scheduled, R.string.ev_videochat_scheduled_anon),
+    "videochat_ended" to EventLabel(null, R.string.ev_videochat_ended),
+    "videochat_invite" to EventLabel(R.string.ev_videochat_invite, R.string.ev_videochat_invite_anon),
+    "theme" to EventLabel(R.string.ev_theme, R.string.ev_theme_anon),
+    "wallpaper" to EventLabel(R.string.ev_wallpaper, R.string.ev_wallpaper_anon),
 )
+
+val EVENT_TYPES: Set<String> = EVENT_LABELS.keys + "custom"
+
+fun eventLabel(ctx: Context, msgType: String, text: String, actor: String?): String {
+    val label = EVENT_LABELS[msgType] ?: return text
+    val detail = when (msgType) {
+        "autodelete" -> TimeFormat.ttl(ctx, text.toIntOrNull() ?: 0)
+        "videochat_ended" -> TimeFormat.duration(text.toIntOrNull() ?: 0)
+        else -> text
+    }
+    return if (actor.isNullOrEmpty() || label.actor == null) ctx.getString(label.anon, detail)
+    else ctx.getString(label.actor, actor, detail)
+}
+
+fun eventActor(
+    ctx: Context, fromMe: Boolean, isGroup: Boolean, senderId: String, chatId: String, name: String,
+): String? = when {
+    fromMe -> ctx.getString(R.string.you)
+    isGroup && senderId == chatId -> null
+    else -> name.takeUnless { it.isEmpty() || it == senderId }
+}
 
 const val COUNT_REACTOR = "count:"
 
-val MEMBER_EVENT_TYPES = setOf("left", "removed", "added", "promoted", "demoted")
+val ID_LIST_EVENT_TYPES = setOf("removed", "added", "promoted", "demoted", "videochat_invite")
 
-val SYSTEM_TYPES = MEMBER_EVENT_TYPES + setOf("joined", "renamed", CALL_LOG_TYPE)
+val SYSTEM_TYPES = EVENT_TYPES + CALL_LOG_TYPE
+
+val LEAVE_EVENT_TYPES = setOf("left", "removed")
+
+private val SYSTEM_LIST = SYSTEM_TYPES.joinToString(",") { "'$it'" }
+
+private val NO_SYSTEM = "msg_type NOT IN ($SYSTEM_LIST)"
 
 fun reactionPreview(
     ctx: Context, emoji: String?, who: String, msgType: String, msgText: String,
@@ -592,6 +632,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
     }
 
     fun hasLeft(chatId: String): Boolean = leftChats.containsKey(chatId)
+
+    fun isDeleted(chatId: String): Boolean = deletedChats.containsKey(chatId)
 
     private fun isSelfLeaving(m: MessageRow): Boolean = when (m.msgType) {
         "left" -> m.fromMe
@@ -1064,7 +1106,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
     fun markChatReadUpTo(chatId: String, msgId: String) {
         writableDatabase.execSQL(
             "UPDATE messages SET is_read=1 WHERE chat_id=? AND from_me=0 AND is_read=0 " +
-                "AND time_sent<=(SELECT time_sent FROM messages WHERE chat_id=? AND id=?)",
+                "AND (msg_type IN ($SYSTEM_LIST) OR " +
+                "time_sent<=(SELECT time_sent FROM messages WHERE chat_id=? AND id=?))",
             arrayOf(chatId, chatId, msgId)
         )
     }
@@ -1128,7 +1171,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
 
     fun latestUnread(chatId: String, remoteOnly: Boolean = false): MessageRow? = oneMessage(
         chatId,
-        "from_me=0 AND is_read=0" + if (remoteOnly) " AND $REMOTE_ONLY" else "",
+        "from_me=0 AND is_read=0" + if (remoteOnly) " AND $NO_SYSTEM" else "",
         "time_sent DESC, rowid DESC",
     )
 
@@ -1274,11 +1317,15 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
                 "EXISTS(SELECT 1 FROM revoked_messages v WHERE v.chat_id=lm.chat_id AND v.id=lm.id) AS last_deleted," +
                 "lr.sender_id AS last_reactor," +
                 "COALESCE(rm.msg_type,'') AS reacted_type," +
-                "COALESCE(rm.text,'') AS reacted_text " +
+                "COALESCE(rm.text,'') AS reacted_text," +
+                "COALESCE(lm.sender_id,'') AS last_sender," +
+                "COALESCE(sc.name,'') AS last_sender_contact," +
+                "COALESCE(lm.sender_name,'') AS last_sender_name " +
                 "FROM chats c LEFT JOIN contacts ct ON ct.id=c.id " +
                 "LEFT JOIN messages lm ON lm.rowid=(" +
                 "SELECT rowid FROM messages WHERE chat_id=c.id " +
                 "ORDER BY time_sent DESC, rowid DESC LIMIT 1) " +
+                "LEFT JOIN contacts sc ON sc.id=lm.sender_id " +
                 "LEFT JOIN reactions lr ON lr.rowid=(" +
                 "SELECT r.rowid FROM reactions r WHERE r.chat_id=c.id AND (r.msg_id=lm.id OR " +
                 "(r.reacted_at>lm.time_sent AND EXISTS(" +
@@ -1290,6 +1337,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
             null
         ) {
             val isGroup = it.getInt(7) != 0
+            val lastType = it.getString(2)
+            val event = lastType in EVENT_TYPES
             ChatRow(
                 id = it.getString(0), name = it.getString(1),
                 lastText = reactionPreview(
@@ -1299,14 +1348,21 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
                         isGroup, it.getString(14), names,
                     ),
                     it.getString(15), it.getString(16),
-                ) ?: previewLabel(
-                    ctx, it.getString(2), it.getString(3), emoji = true,
-                    detail = if (it.getString(2) == "audio") it.getString(3) else "",
-                ).let { text ->
+                ) ?: (if (event) eventLabel(
+                    ctx, lastType, it.getString(3),
+                    eventActor(
+                        ctx, it.getInt(8) != 0, isGroup, it.getString(17), it.getString(0),
+                        if (isGroup) senderLabel(it.getString(18), it.getString(17), it.getString(19))
+                        else chatLabel(it.getString(0), it.getString(1)),
+                    ),
+                ) else previewLabel(
+                    ctx, lastType, it.getString(3), emoji = true,
+                    detail = if (lastType == "audio") it.getString(3) else "",
+                )).let { text ->
                     if (it.getInt(13) != 0) ctx.getString(R.string.deleted_preview, text) else text
                 },
                 lastTime = it.getLong(5), unread = it.getInt(6), isGroup = isGroup,
-                lastFromMe = it.getInt(8) != 0 && it.getString(4).isNullOrEmpty(),
+                lastFromMe = it.getInt(8) != 0 && it.getString(4).isNullOrEmpty() && !event,
                 lastRead = it.getInt(9) != 0,
                 lastFailed = it.getInt(10) != 0,
                 lastPending = it.getInt(11) != 0,

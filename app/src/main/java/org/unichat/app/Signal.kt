@@ -271,11 +271,12 @@ object Signal : EventListener {
     }
 
     fun markChatRead(chatId: String) = ops {
-        val latest = Bridge.db.latestUnread(chatId) ?: return@ops
+        Bridge.db.latestUnread(chatId) ?: return@ops
+        val latest = Bridge.db.latestUnread(chatId, remoteOnly = true)
         Bridge.db.markChatRead(chatId)
         Bridge.notifyChatsChanged()
         val ctx = appContext
-        if (ctx == null || Prefs.sgReadReceipts(ctx)) Wmbridge.signalMarkRead(chatId, latest.id)
+        if (latest != null && (ctx == null || Prefs.sgReadReceipts(ctx))) Wmbridge.signalMarkRead(chatId, latest.id)
     }
 
     fun setTyping(chatId: String, typing: Boolean) =

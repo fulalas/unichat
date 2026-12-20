@@ -2578,6 +2578,9 @@ object Bridge : EventListener {
         )
     }
 
+    private fun memberName(id: String): String = db.displayName(id).takeUnless { it == id }
+        ?: appContext?.getString(R.string.ev_a_member) ?: id
+
     internal fun ingestMessage(
         incoming: MessageRow,
         notify: Boolean,
@@ -2586,16 +2589,13 @@ object Bridge : EventListener {
         afterStore: () -> Unit = {},
     ) {
         if (incoming.id.isEmpty()) { Log.w(TAG, "message with empty id for ${incoming.chatId}"); return }
+        if (incoming.fromMe && incoming.msgType == "left" && db.isDeleted(incoming.chatId)) return
         val revoked = !incoming.fromMe && db.isRevoked(incoming.chatId, incoming.id)
-        val row = when {
-            incoming.msgType in MEMBER_EVENT_TYPES -> incoming.copy(
-                text = incoming.text.split(',').filter { it.isNotEmpty() }
-                    .joinToString(", ") { db.displayName(it) },
-                isRead = true,
-            )
-            revoked -> incoming.copy(isRead = true)
-            else -> incoming
-        }
+        val row = incoming.copy(
+            text = if (incoming.msgType !in ID_LIST_EVENT_TYPES) incoming.text
+            else incoming.text.split(',').filter { it.isNotEmpty() }.joinToString(", ") { memberName(it) },
+            isRead = incoming.isRead || revoked,
+        )
         db.upsertMessage(row)
         afterStore()
         if (notify && !row.fromMe && !row.edited) clearChatActor(row.chatId, row.senderId)
@@ -2614,7 +2614,7 @@ object Bridge : EventListener {
                 downloadFile(row.copy(fileStatus = status))
             }
         }
-        if (notify && !row.edited && !row.fromMe && !row.isRead &&
+        if (notify && !row.edited && !row.fromMe && !row.isRead && row.msgType !in LEAVE_EVENT_TYPES &&
             row.chatId != activeChatId && !db.isMuted(row.chatId)
         ) {
             postMessageNotification(row.chatId, row.senderId, row.text, row.msgType, row.timeSent)
