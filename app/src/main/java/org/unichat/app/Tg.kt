@@ -754,6 +754,9 @@ private const val UNREAD_REACTION_PAGE = 100
         ) {
             return
         }
+        msg.optJSONObject("content")?.optJSONObject("voice_note")?.optString("waveform")
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { Bridge.storeWaveform(row.chatId, row.id, Waveform.fromTelegram(it)) }
         Bridge.ingestMessage(
             row,
             notify = notify,
@@ -1647,10 +1650,7 @@ private const val UNREAD_REACTION_PAGE = 100
                     JSONObject().put("@type", "inputVoiceNote")
                         .put("voice_note", inputLocalFile(path))
                         .put("duration", durationSeconds)
-                        .put(
-                            "waveform",
-                            android.util.Base64.encodeToString(waveform, android.util.Base64.NO_WRAP)
-                        )
+                        .put("waveform", Waveform.toTelegram(waveform))
                 ),
             quotedId,
         )

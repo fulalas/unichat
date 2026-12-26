@@ -10,24 +10,72 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.LruCache
 import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import kotlin.math.abs
+import kotlin.math.sqrt
 
 object Waveform {
-    private const val BARS = 48
+    private const val BARS = 64
     private const val TIMEOUT_US = 10_000L
 
-    private val cache = LruCache<String, ByteArray>(96)
+    private val cache = LruCache<String, ByteArray>(128)
+    private val missing = ConcurrentHashMap.newKeySet<String>()
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    fun cached(path: String): ByteArray? = cache.get(path)
+    private fun key(chatId: String, msgId: String) = chatId + "\u0000" + msgId
 
-    fun load(path: String, done: (ByteArray) -> Unit) = worker.execute {
-        val bars = cache.get(path) ?: compute(path)?.also { cache.put(path, it) } ?: return@execute
-        main.post { done(bars) }
+    fun forget(chatId: String, msgId: String) {
+        val k = key(chatId, msgId)
+        cache.remove(k)
+        missing.removeAll { it.startsWith(k + "\u0000") }
+    }
+
+    fun cached(msg: MessageRow): ByteArray? = cache.get(key(msg.chatId, msg.id))
+
+    fun load(msg: MessageRow, done: (ByteArray) -> Unit) {
+        val k = key(msg.chatId, msg.id)
+        val attempt = k + "\u0000" + msg.filePath
+        if (attempt in missing) return
+        worker.execute {
+            val bars = cache.get(k) ?: Bridge.db.waveform(msg.chatId, msg.id)
+                ?: (Bridge.embeddedWaveform(msg) ?: msg.filePath.takeIf { it.isNotEmpty() }?.let(::compute))
+                    ?.also { Bridge.db.setWaveform(msg.chatId, msg.id, it) }
+            if (bars == null || bars.isEmpty()) {
+                missing.add(attempt)
+                return@execute
+            }
+            cache.put(k, bars)
+            main.post { done(bars) }
+        }
+    }
+
+    fun fromTelegram(encoded: String): ByteArray {
+        val packed = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull() ?: return ByteArray(0)
+        val count = packed.size * 8 / 5
+        return ByteArray(count) { i ->
+            val bit = i * 5
+            val byte = bit / 8
+            val pair = (packed[byte].toInt() and 0xff) or
+                ((packed.getOrNull(byte + 1)?.toInt() ?: 0) and 0xff shl 8)
+            ((pair shr (bit % 8) and 31) * 100 / 31).toByte()
+        }
+    }
+
+    fun toTelegram(bars: ByteArray): String {
+        val packed = ByteArray((bars.size * 5 + 7) / 8)
+        for (i in bars.indices) {
+            val v = (bars[i].toInt().coerceIn(0, 100) * 31 / 100)
+            val bit = i * 5
+            val byte = bit / 8
+            val shifted = v shl (bit % 8)
+            packed[byte] = (packed[byte].toInt() or (shifted and 0xff)).toByte()
+            if (byte + 1 < packed.size) packed[byte + 1] = (packed[byte + 1].toInt() or (shifted shr 8)).toByte()
+        }
+        return Base64.encodeToString(packed, Base64.NO_WRAP)
     }
 
     private fun compute(path: String): ByteArray? {
@@ -44,7 +92,7 @@ object Waveform {
             codec = decoder
             decoder.configure(format, null, null, 0)
             decoder.start()
-            val peaks = ArrayList<Int>()
+            val energy = ArrayList<Double>()
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             while (true) {
@@ -64,20 +112,26 @@ object Waveform {
                 val outIndex = decoder.dequeueOutputBuffer(info, TIMEOUT_US)
                 if (outIndex < 0) continue
                 val samples = decoder.getOutputBuffer(outIndex)!!.order(ByteOrder.nativeOrder()).asShortBuffer()
-                var peak = 0
-                while (samples.hasRemaining()) peak = maxOf(peak, abs(samples.get().toInt()))
-                if (info.size > 0) peaks.add(peak)
+                if (samples.hasRemaining()) {
+                    var sum = 0.0
+                    val n = samples.remaining()
+                    while (samples.hasRemaining()) {
+                        val s = samples.get().toDouble()
+                        sum += s * s
+                    }
+                    energy.add(sqrt(sum / n))
+                }
                 decoder.releaseOutputBuffer(outIndex, false)
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
             }
-            if (peaks.isEmpty()) return null
-            val bars = IntArray(BARS) { i ->
-                val from = i * peaks.size / BARS
-                val to = maxOf(from + 1, (i + 1) * peaks.size / BARS)
-                (from until minOf(to, peaks.size)).maxOfOrNull { peaks[it] } ?: 0
+            if (energy.isEmpty()) return null
+            val bars = DoubleArray(BARS) { i ->
+                val from = i * energy.size / BARS
+                val to = maxOf(from + 1, (i + 1) * energy.size / BARS).coerceAtMost(energy.size)
+                (from until to).sumOf { energy[it] } / (to - from)
             }
-            val top = maxOf(bars.max(), 1)
-            ByteArray(BARS) { (bars[it] * 100 / top).toByte() }
+            val top = bars.max().takeIf { it > 0 } ?: return null
+            ByteArray(BARS) { (sqrt(bars[it] / top) * 100).toInt().toByte() }
         } catch (_: Exception) {
             null
         } finally {
@@ -88,19 +142,27 @@ object Waveform {
     }
 }
 
-class WaveformDrawable(private val bars: ByteArray, private val played: Int, private val rest: Int) : Drawable() {
+class WaveformDrawable(
+    private val bars: ByteArray, private val played: Int, private val rest: Int, density: Float,
+) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val barWidth = 2.5f * density
+    private val gap = 2f * density
 
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (bars.isEmpty() || b.width() <= 0) return
-        val step = b.width().toFloat() / bars.size
-        val barWidth = step * 0.6f
+        val count = maxOf(1, ((b.width() + gap) / (barWidth + gap)).toInt())
+        val step = b.width().toFloat() / count
         val cut = b.left + b.width() * level / 10_000f
         val mid = b.exactCenterY()
-        for (i in bars.indices) {
+        for (i in 0 until count) {
+            val from = i * bars.size / count
+            val to = maxOf(from + 1, (i + 1) * bars.size / count).coerceAtMost(bars.size)
+            var v = 0
+            for (j in from until to) v = maxOf(v, bars[j].toInt())
             val x = b.left + i * step + (step - barWidth) / 2
-            val h = maxOf(barWidth, b.height() * bars[i] / 100f)
+            val h = maxOf(barWidth, b.height() * v.coerceIn(0, 100) / 100f)
             paint.color = if (x + barWidth / 2 <= cut) played else rest
             canvas.drawRoundRect(x, mid - h / 2, x + barWidth, mid + h / 2, barWidth / 2, barWidth / 2, paint)
         }

@@ -1281,6 +1281,21 @@ object Bridge : BridgeListener {
     private fun syncsDeleteForMe(msg: MessageRow) =
         !msg.sendFailed && !msg.id.startsWith(LOCAL_ID) && albumParentId(msg.id) == null
 
+    fun embeddedWaveform(msg: MessageRow): ByteArray? {
+        if (msg.fileId.isEmpty() || !isWaId(msg.chatId)) return null
+        val bars = mediaInfo(msg.fileId)?.optJSONArray("waveform") ?: return null
+        return ByteArray(bars.length()) { bars.optInt(it).toByte() }.takeIf { it.isNotEmpty() }
+    }
+
+    fun storeWaveform(chatId: String, msgId: String, bars: ByteArray) {
+        db.setWaveform(chatId, msgId, bars)
+        Waveform.forget(chatId, msgId)
+    }
+
+    override fun onWaveform(chatId: String, msgId: String, bars: ByteArray) {
+        if (!wiping) storeWaveform(chatId, msgId, bars)
+    }
+
     override fun onMessageDeletedForMe(chatId: String, msgId: String) {
         if (wiping || msgId.isEmpty()) return
         db.deleteMessageWithParts(chatId, msgId)
@@ -1423,9 +1438,9 @@ object Bridge : BridgeListener {
         quoted: MessageRow? = null, waveform: ByteArray = ByteArray(0),
         viewOnce: Boolean = false,
     ) = stageExecutor.execute {
-        val row = stage(
-            chatId, mintId(chatId), TimeFormat.mmss(durationSeconds), "audio", filePath, quoted
-        )
+        val id = mintId(chatId)
+        if (waveform.isNotEmpty()) storeWaveform(chatId, id, waveform)
+        val row = stage(chatId, id, TimeFormat.mmss(durationSeconds), "audio", filePath, quoted)
         mediaExecutor.execute {
             sendMediaBlocking(row) { p, id ->
                 p.sendAudio(chatId, id, filePath, durationSeconds, quoted, waveform, viewOnce)

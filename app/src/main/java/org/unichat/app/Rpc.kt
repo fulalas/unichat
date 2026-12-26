@@ -84,6 +84,7 @@ interface BridgeListener : EventSink {
         senderName: String, isForwarded: Boolean,
     ) {}
     fun onMessageDeleted(chatId: String, msgId: String) {}
+    fun onWaveform(chatId: String, msgId: String, bars: ByteArray) {}
     fun onMessageDeletedForMe(chatId: String, msgId: String) {}
     fun onReaction(chatId: String, msgId: String, senderId: String, emoji: String, reactedAt: Long) {}
     fun onPoll(chatId: String, msgId: String, options: List<String>, multi: Boolean) {}
@@ -165,6 +166,10 @@ object BridgeEvents {
                     quote?.optString("text").orEmpty(), quote?.optString("kind").orEmpty(),
                     d.optString("sender_name"), d.optBoolean("forwarded"),
                 )
+            }
+            "waveform" -> {
+                val bars = d.optJSONArray("bars") ?: JSONArray()
+                l.onWaveform(chat, msg, ByteArray(bars.length()) { bars.optInt(it).toByte() })
             }
             "messages_deleted" -> for (id in ids) {
                 if (d.optBoolean("for_me")) l.onMessageDeletedForMe(chat, id) else l.onMessageDeleted(chat, id)

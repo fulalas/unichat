@@ -209,7 +209,7 @@ class MessageAdapter(
                     }
                 )
         }
-        applyWaveform(holder, msg.filePath)
+        applyWaveform(holder, msg)
         val speedLabel = AudioPlayer.speedLabel
         if (holder.audioSpeed.text != speedLabel) holder.audioSpeed.text = speedLabel
         val duration = if (current) fmtSecs(AudioPlayer.positionMs) else msg.text
@@ -229,19 +229,20 @@ class MessageAdapter(
         val maxHeight: Int,
     )
 
-    private fun applyWaveform(holder: Holder, path: String) {
+    private fun applyWaveform(holder: Holder, msg: MessageRow) {
         val seek = holder.audioSeek
         val look = holder.seekLook ?: SeekLook(
             seek.progressDrawable, seek.progressTintList, seek.progressBackgroundTintList, seek.minHeight, seek.maxHeight,
         ).also { holder.seekLook = it }
-        if (path.isEmpty()) return restoreSeek(seek, look)
-        if (seek.tag == path) return
-        seek.tag = path
-        val bars = Waveform.cached(path)
-        if (bars != null) return showWaveform(seek, look, bars)
+        val bars = Waveform.cached(msg)
+        if (bars != null) {
+            if (seek.tag !== bars) showWaveform(seek, look, bars)
+            return
+        }
         restoreSeek(seek, look)
-        seek.tag = path
-        Waveform.load(path) { if (seek.tag == path) showWaveform(seek, look, it) }
+        val key = msg.chatId + "/" + msg.id + "/" + msg.filePath
+        seek.tag = key
+        Waveform.load(msg) { if (seek.tag == key) showWaveform(seek, look, it) }
     }
 
     private fun showWaveform(seek: SeekBar, look: SeekLook, bars: ByteArray) {
@@ -252,7 +253,8 @@ class MessageAdapter(
         seek.progressBackgroundTintList = null
         seek.minHeight = height
         seek.maxHeight = height
-        seek.progressDrawable = WaveformDrawable(bars, played, rest)
+        seek.progressDrawable = WaveformDrawable(bars, played, rest, seek.resources.displayMetrics.density)
+        seek.tag = bars
     }
 
     private fun restoreSeek(seek: SeekBar, look: SeekLook) {

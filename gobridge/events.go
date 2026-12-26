@@ -95,6 +95,13 @@ func (j jsonEvents) OnMessage(chatId, msgId, senderId, text string, fromMe bool,
 	}
 	j.emit("message", m)
 }
+func (j jsonEvents) OnWaveform(chatId, msgId string, bars []byte) {
+	values := make([]int, len(bars))
+	for i, b := range bars {
+		values[i] = int(b)
+	}
+	j.emit("waveform", obj{"chat_id": chatId, "message_id": msgId, "bars": values})
+}
 func (j jsonEvents) OnMessageDeleted(chatId, msgId string) {
 	j.emit("messages_deleted", obj{"chat_id": chatId, "message_ids": []string{msgId}})
 }
