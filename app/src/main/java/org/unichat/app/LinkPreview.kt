@@ -156,16 +156,19 @@ object LinkPreview {
         return null
     }
 
-    private val QUOTED_URL = Regex("""(?:[^\s<>"']|(?<=[=+])"[^\s<>"]*"|(?<=[=+])'[^\s<>']*')+""")
+    private val QUOTED_URL = Regex("""(?:[\p{L}\p{N};/?:@&=#~\-.+!*(),_$%]|(?<=[=+])"[^\s<>"]*"|(?<=[=+])'[^\s<>']*')+""")
 
     fun quotedUrlEnd(text: CharSequence, start: Int, end: Int): Int {
         val match = QUOTED_URL.matchAt(text, start) ?: return end
         var stop = match.range.last + 1
+        val url = text.subSequence(start, stop)
+        val opens = url.count { it == '(' }
+        var closes = url.count { it == ')' }
         while (stop > end) {
             val c = text[stop - 1]
-            val unbalanced = c == ')' &&
-                text.subSequence(start, stop).count { it == ')' } > text.subSequence(start, stop).count { it == '(' }
-            if (c in ".,;:!?*_" || unbalanced) stop-- else break
+            if (c in ".,;:!?*_") stop--
+            else if (c == ')' && closes > opens) { stop--; closes-- }
+            else break
         }
         if (stop <= end) return end
         return if (text.subSequence(end, stop).any { it == '"' || it == '\'' }) stop else end

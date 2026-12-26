@@ -94,6 +94,16 @@ object Prefs {
     fun setTgSendPerms(ctx: Context, chatId: String, json: String) =
         prefs(ctx).edit().putString(KEY_TG_SEND_PERMS + chatId, json).apply()
 
+    const val AUTOPLAY_VOICE = "autoplay_voice"
+    const val NOTIFY_MESSAGES = "notify_messages"
+    const val NOTIFY_SHOW_SENDER = "notify_show_sender"
+    const val NOTIFY_SHOW_PREVIEW = "notify_show_preview"
+
+    fun flag(ctx: Context, key: String): Boolean = prefs(ctx).getBoolean(key, true)
+
+    fun setFlag(ctx: Context, key: String, on: Boolean) =
+        prefs(ctx).edit().putBoolean(key, on).apply()
+
     fun showChannels(ctx: Context): Boolean = prefs(ctx).getBoolean("show_channels", true)
 
     fun setShowChannels(ctx: Context, show: Boolean) =

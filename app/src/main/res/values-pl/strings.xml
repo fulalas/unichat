@@ -487,4 +487,16 @@
     <string name="ev_contact_joined_anon">Kontakt dołączył do Telegrama</string>
     <string name="ev_videochat_invite_anon">Zaproszono %1$s do czatu wideo</string>
     <string name="ev_a_member">członek</string>
+    <string name="accounts">Konta</string>
+    <string name="settings">Ustawienia</string>
+    <string name="autoplay_voice">Odtwarzaj wiadomości głosowe po kolei</string>
+    <string name="show_notifications">Pokazuj powiadomienia</string>
+    <string name="notify_show_sender">Pokazuj nadawcę wiadomości</string>
+    <string name="notify_show_preview">Pokazuj podgląd wiadomości</string>
+    <plurals name="new_messages">
+        <item quantity="one">%1$d nowa wiadomość</item>
+        <item quantity="few">%1$d nowe wiadomości</item>
+        <item quantity="many">%1$d nowych wiadomości</item>
+        <item quantity="other">%1$d nowej wiadomości</item>
+    </plurals>
 </resources>

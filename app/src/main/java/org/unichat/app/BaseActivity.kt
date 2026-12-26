@@ -59,6 +59,7 @@ open class BaseActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         TimeFormat.refreshClockFormat(this)
+        if (Prefs.fontScale(this) != resources.configuration.fontScale) recreate()
     }
 
     override fun onContentChanged() {

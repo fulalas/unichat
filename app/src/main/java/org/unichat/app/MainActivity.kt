@@ -10,7 +10,6 @@ import android.view.MenuItem
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatDelegate
 import android.widget.Toast
 import androidx.appcompat.widget.SearchView
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -20,8 +19,7 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
 
     private companion object {
         private const val M_SEARCH = 2
-        private const val M_THEME = 3
-        private const val M_FONT = 4
+        private const val M_SETTINGS = 3
         private const val M_ABOUT = 5
         private const val M_PRIVACY = 6
         private const val M_PROFILE = 7
@@ -45,6 +43,7 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.action == Notifications.ACTION_OPEN_SHARED) Notifications.onDismissed(this, "")
         onBack {
             if (!::adapter.isInitialized) return@onBack false
             when {
@@ -464,23 +463,22 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
         searchItem.actionView = searchView
 
         menu.add(0, M_NEW_GROUP, 1, R.string.new_group)
-        menu.add(0, M_PROFILE, 1, R.string.profile)
-        menu.add(0, M_PRIVACY, 2, R.string.privacy)
-        menu.add(0, M_CHANNELS, 3, R.string.show_channels).apply {
+        menu.add(0, M_CHANNELS, 1, R.string.show_channels).apply {
             isCheckable = true
             isChecked = Prefs.showChannels(this@MainActivity)
         }
-        menu.add(0, M_THEME, 3, R.string.theme)
-        menu.add(0, M_FONT, 4, R.string.font_size)
-        menu.add(0, M_ACCOUNTS, 5, R.string.manage_accounts)
+        menu.add(0, M_ACCOUNTS, 1, R.string.accounts)
         menuLinkedAccounts = Accounts.linked().size
-        menu.add(0, M_ABOUT, 6, R.string.about)
+        menu.add(0, M_PROFILE, 1, R.string.profile)
+        menu.add(0, M_PRIVACY, 1, R.string.privacy)
+        menu.add(0, M_SETTINGS, 1, R.string.settings)
+        menu.add(0, M_ABOUT, 1, R.string.about)
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
-            M_THEME -> { showThemeDialog(); return true }
+            M_SETTINGS -> { startActivity(Intent(this, SettingsActivity::class.java)); return true }
             M_NEW_GROUP -> { startNewGroup(); return true }
             M_CHANNELS -> {
                 val show = !Prefs.showChannels(this)
@@ -489,7 +487,6 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
                 reload()
                 return true
             }
-            M_FONT -> { showFontSizeDialog(); return true }
             M_ABOUT -> { showAboutDialog(); return true }
             M_PRIVACY -> {
                 ProtoPicker.pick(this) { proto ->
@@ -631,59 +628,5 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
         dialog.findViewById<TextView>(android.R.id.message)?.let {
             android.text.util.Linkify.addLinks(it, android.text.util.Linkify.WEB_URLS)
         }
-    }
-
-    private fun showThemeDialog() {
-        val modes = intArrayOf(
-            AppCompatDelegate.MODE_NIGHT_NO,
-            AppCompatDelegate.MODE_NIGHT_YES,
-            AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
-        )
-        val labels = arrayOf(
-            getString(R.string.theme_light),
-            getString(R.string.theme_dark),
-            getString(R.string.theme_system),
-        )
-        val current = modes.indexOf(Prefs.nightMode(this)).coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle(R.string.theme)
-            .setSingleChoiceItems(labels, current) { dialog, which ->
-                Prefs.setNightMode(this, modes[which])
-                AppCompatDelegate.setDefaultNightMode(modes[which])
-                dialog.dismiss()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun showFontSizeDialog() {
-        val view = layoutInflater.inflate(R.layout.dialog_font_size, null)
-        val seek = view.findViewById<android.widget.SeekBar>(R.id.fontSeek)
-        val preview = view.findViewById<android.widget.TextView>(R.id.fontPreview)
-        fun scaleFor(progress: Int) = Prefs.FONT_MIN + progress * 0.1f
-        fun progressFor(scale: Float) = Math.round((scale - Prefs.FONT_MIN) / 0.1f)
-        val baseSp = 17f
-        val currentScale = Prefs.fontScale(this)
-        seek.progress = progressFor(currentScale).coerceIn(0, seek.max)
-        preview.textSize = baseSp * scaleFor(seek.progress) / currentScale
-        seek.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
-                preview.textSize = baseSp * scaleFor(p) / currentScale
-            }
-            override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
-            override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
-        })
-        AlertDialog.Builder(this)
-            .setTitle(R.string.font_size)
-            .setView(view)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val newScale = scaleFor(seek.progress)
-                if (newScale != currentScale) {
-                    Prefs.setFontScale(this, newScale)
-                    recreate()
-                }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
     }
 }

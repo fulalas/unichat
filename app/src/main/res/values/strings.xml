@@ -478,4 +478,14 @@
     <string name="ev_contact_joined_anon">A contact joined Telegram</string>
     <string name="ev_videochat_invite_anon">Invited %1$s to the video chat</string>
     <string name="ev_a_member">a member</string>
+    <string name="accounts">Accounts</string>
+    <string name="settings">Settings</string>
+    <string name="autoplay_voice">Play voice messages in sequence</string>
+    <string name="show_notifications">Show notifications</string>
+    <string name="notify_show_sender">Show who sent the message</string>
+    <string name="notify_show_preview">Show message preview</string>
+    <plurals name="new_messages">
+        <item quantity="one">%1$d new message</item>
+        <item quantity="other">%1$d new messages</item>
+    </plurals>
 </resources>

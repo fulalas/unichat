@@ -460,4 +460,13 @@
     <string name="ev_contact_joined_anon">一位联系人加入了 Telegram</string>
     <string name="ev_videochat_invite_anon">已邀请 %1$s 加入视频聊天</string>
     <string name="ev_a_member">一名成员</string>
+    <string name="accounts">账户</string>
+    <string name="settings">设置</string>
+    <string name="autoplay_voice">连续播放语音消息</string>
+    <string name="show_notifications">显示通知</string>
+    <string name="notify_show_sender">显示发送者</string>
+    <string name="notify_show_preview">显示消息预览</string>
+    <plurals name="new_messages">
+        <item quantity="other">%1$d 条新消息</item>
+    </plurals>
 </resources>

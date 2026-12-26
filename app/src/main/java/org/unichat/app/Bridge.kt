@@ -148,7 +148,10 @@ object Bridge : BridgeListener {
         val dataDir = appContext.filesDir.absolutePath + "/wm"
         connId = Wmbridge.init(dataDir, this)
         if (connId >= 0) {
-            AudioPlayer.onCompleted = { _, chatId, msgId -> chainNextVoice(chatId, msgId) }
+            AudioPlayer.onCompleted = { _, chatId, msgId ->
+                if (Prefs.flag(appContext, Prefs.AUTOPLAY_VOICE)) chainNextVoice(chatId, msgId)
+                else endChain(chatId, msgId)
+            }
             AudioPlayer.onPlayStarted = { _, chatId, msgId -> markVoicePlayed(chatId, msgId) }
             AudioPlayer.onSessionEnded = { disarmAutoPlay() }
             executor.execute { cleanStaleCache(appContext) }
@@ -2982,6 +2985,7 @@ object Bridge : BridgeListener {
         chatId: String, senderId: String, text: String, msgType: String, timeSent: Long,
     ) {
         val ctx = appContext ?: return
+        if (!Prefs.flag(ctx, Prefs.NOTIFY_MESSAGES)) return
         notifyExecutor.execute {
             if (chatId == activeChatId) return@execute
             val isGroup = isGroupId(chatId)

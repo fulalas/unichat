@@ -42,4 +42,11 @@
         <item name="chatQuoteFlash">@color/quote_flash_sg</item>
         <item name="chatMsgSelected">@color/msg_selected_sg</item>
     </style>
+    <style name="SettingsSwitch">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:padding">20dp</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">17sp</item>
+    </style>
 </resources>

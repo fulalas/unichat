@@ -469,4 +469,15 @@
     <string name="ev_contact_joined_anon">Un contatto si è unito a Telegram</string>
     <string name="ev_videochat_invite_anon">%1$s invitato/i alla videochat</string>
     <string name="ev_a_member">un membro</string>
+    <string name="accounts">Account</string>
+    <string name="settings">Impostazioni</string>
+    <string name="autoplay_voice">Riproduci i messaggi vocali in sequenza</string>
+    <string name="show_notifications">Mostra notifiche</string>
+    <string name="notify_show_sender">Mostra chi ha inviato il messaggio</string>
+    <string name="notify_show_preview">Mostra anteprima del messaggio</string>
+    <plurals name="new_messages">
+        <item quantity="one">%1$d nuovo messaggio</item>
+        <item quantity="many">%1$d nuovi messaggi</item>
+        <item quantity="other">%1$d nuovi messaggi</item>
+    </plurals>
 </resources>

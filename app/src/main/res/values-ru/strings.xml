@@ -487,4 +487,16 @@
     <string name="ev_contact_joined_anon">Контакт теперь в Telegram</string>
     <string name="ev_videochat_invite_anon">%1$s приглашены в видеочат</string>
     <string name="ev_a_member">участник</string>
+    <string name="accounts">Аккаунты</string>
+    <string name="settings">Настройки</string>
+    <string name="autoplay_voice">Воспроизводить голосовые подряд</string>
+    <string name="show_notifications">Показывать уведомления</string>
+    <string name="notify_show_sender">Показывать отправителя</string>
+    <string name="notify_show_preview">Показывать текст сообщения</string>
+    <plurals name="new_messages">
+        <item quantity="one">%1$d новое сообщение</item>
+        <item quantity="few">%1$d новых сообщения</item>
+        <item quantity="many">%1$d новых сообщений</item>
+        <item quantity="other">%1$d нового сообщения</item>
+    </plurals>
 </resources>

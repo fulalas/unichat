@@ -469,4 +469,14 @@
     <string name="ev_contact_joined_anon">Bir kişi Telegram\'a katıldı</string>
     <string name="ev_videochat_invite_anon">%1$s görüntülü sohbete davet edildi</string>
     <string name="ev_a_member">bir üye</string>
+    <string name="accounts">Hesaplar</string>
+    <string name="settings">Ayarlar</string>
+    <string name="autoplay_voice">Sesli mesajları sırayla oynat</string>
+    <string name="show_notifications">Bildirimleri göster</string>
+    <string name="notify_show_sender">Mesajı kimin gönderdiğini göster</string>
+    <string name="notify_show_preview">Mesaj önizlemesini göster</string>
+    <plurals name="new_messages">
+        <item quantity="one">%1$d yeni mesaj</item>
+        <item quantity="other">%1$d yeni mesaj</item>
+    </plurals>
 </resources>
