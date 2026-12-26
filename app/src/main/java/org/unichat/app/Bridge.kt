@@ -63,6 +63,7 @@ object Bridge : EventListener {
     private const val HISTORY_PAGE = 100L
     const val HISTORY_TIMEOUT_MS = 30_000L
     private const val INITIAL_HISTORY_MIN = 60
+    private const val REFETCH_BATCH = 50
 
     private data class ChatStateInfo(val state: String, val actorName: String, val actorCount: Int)
     private val chatStates = ConcurrentHashMap<String, ChatStateInfo>()
@@ -512,7 +513,7 @@ object Bridge : EventListener {
                 return Wmbridge.sendTextMessage(connId, chatId, msgId, body, mentioned, preview)
             }
             return Wmbridge.sendTextReply(
-                connId, chatId, msgId, body, quoted.id, quotedPreview(quoted), quoted.senderId,
+                connId, chatId, msgId, body, waId(quoted.id), quotedPreview(quoted), quoted.senderId,
                 mentioned, preview
             )
         }
@@ -596,7 +597,7 @@ object Bridge : EventListener {
             for (id in jids) byDigits[id.substringBefore('@')] = id
             val preview = if (msg.fileId.isEmpty()) LinkPreview.outgoing(body) else null
             return Wmbridge.editMessage(
-                connId, msg.chatId, msg.id, body, msg.timeSent, msg.fileId,
+                connId, msg.chatId, waId(msg.id), body, msg.timeSent, msg.fileId,
                 qid, qtext, qsender, byDigits.values.joinToString(","), preview,
             )
         }
@@ -608,7 +609,7 @@ object Bridge : EventListener {
         override val revokeWindowSeconds: Long = 60L * 60 * 60
 
         override fun deleteForEveryone(chatId: String, msgId: String) {
-            if (!Wmbridge.deleteMessageForEveryone(connId, chatId, msgId)) Log.w(TAG, "revoke failed")
+            if (!Wmbridge.deleteMessageForEveryone(connId, chatId, waId(msgId))) Log.w(TAG, "revoke failed")
         }
 
         override fun deleteForMe(chatId: String, msgId: String) {}
@@ -616,7 +617,7 @@ object Bridge : EventListener {
         override fun deleteChat(chatId: String, deleteMedia: Boolean, recent: List<MessageRow>) {
             val last = recent.firstOrNull()
             if (!Wmbridge.deleteChat(
-                    connId, chatId, last?.id ?: "", last?.fromMe ?: false,
+                    connId, chatId, last?.id?.let(::waId) ?: "", last?.fromMe ?: false,
                     last?.senderId ?: "", last?.timeSent ?: 0L, deleteMedia
                 )
             ) {
@@ -640,7 +641,7 @@ object Bridge : EventListener {
                 }
                 return
             }
-            if (!Wmbridge.sendReaction(connId, msg.chatId, msg.id, msg.senderId, msg.fromMe, emoji)) {
+            if (!Wmbridge.sendReaction(connId, msg.chatId, waId(msg.id), msg.senderId, msg.fromMe, emoji)) {
                 Log.w(TAG, "reaction failed for chat ${msg.chatId}")
             }
         }
@@ -668,13 +669,9 @@ object Bridge : EventListener {
             }
             executor.execute {
                 if (db.messageCount(chatId) < INITIAL_HISTORY_MIN) requestHistoryPageWa(chatId)
-                if (contactSweepDone.add(chatId)) {
-                    for ((msgId, senderId) in db.emptyContactSenders(chatId, 5)) {
-                        resendPending.add(msgId)
-                        Wmbridge.requestMessageResend(connId, chatId, senderId, msgId)
-                    }
-                }
+                if (contactSweepDone.add(chatId)) requestResend(chatId, db.emptyContactSenders(chatId, 5))
             }
+            refetchUnsupported(chatId)
         }
 
         override fun requestHistoryPage(chatId: String) {
@@ -1275,7 +1272,9 @@ object Bridge : EventListener {
     }
 
     private fun quoteArgs(q: MessageRow?): Triple<String, String, String> =
-        Triple(q?.id ?: "", q?.let { quotedPreview(it) } ?: "", q?.senderId ?: "")
+        Triple(q?.id?.let(::waId) ?: "", q?.let { quotedPreview(it) } ?: "", q?.senderId ?: "")
+
+    private fun waId(id: String): String = albumParentId(id) ?: id
 
     private fun sendMediaBlocking(row: MessageRow, send: (Protocol, String) -> String): String {
         val p = proto(row.chatId)
@@ -2204,7 +2203,7 @@ object Bridge : EventListener {
     ) {
         val ex = chatExport ?: return
         if (ex.chatId != chatId) return
-        if (msgId in ex.revoked || db.isRevoked(chatId, msgId)) return
+        if (msgId in ex.revoked || albumParentId(msgId) in ex.revoked || db.isRevoked(chatId, msgId)) return
         val row = MessageRow(
             msgId, chatId, senderId, text, fromMe, timeSent, isRead = true,
             msgType = msgType, fileId = fileId, senderName = senderName,
@@ -2224,7 +2223,7 @@ object Bridge : EventListener {
         val ex = chatExport ?: return
         if (ex.chatId != chatId) return
         ex.revoked.add(msgId)
-        ex.collected.remove(msgId)
+        ex.collected.keys.removeIf { it == msgId || albumParentId(it) == msgId }
     }
 
     fun markChatRead(chatId: String) = proto(chatId).markChatRead(chatId)
@@ -2236,7 +2235,7 @@ object Bridge : EventListener {
         db.latestUnread(chatId) ?: return@execute
         val latest = db.latestUnread(chatId, remoteOnly = true)
         db.markChatRead(chatId)
-        if (latest != null) Wmbridge.markRead(connId, chatId, latest.senderId, latest.id, latest.timeSent)
+        if (latest != null) Wmbridge.markRead(connId, chatId, latest.senderId, waId(latest.id), latest.timeSent)
         notifyChatsChanged()
     }
 
@@ -2484,6 +2483,7 @@ object Bridge : EventListener {
             sendOnline()
             channelLiveUntil.clear()
             subscribeChannel(activeChatId)
+            refetchUnsupported(activeChatId)
         }
         notifyAccountState(ProtoPicker.WA, state)
     }
@@ -2554,6 +2554,25 @@ object Bridge : EventListener {
     }
 
     private val resendPending: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun requestResend(chatId: String, keys: List<Pair<String, String>>): Boolean {
+        if (keys.isEmpty()) return false
+        val ids = keys.map { it.first }
+        resendPending.addAll(ids)
+        val encoded = keys.joinToString("\n") { (msgId, senderId) -> "$senderId|$msgId" }
+        if (Wmbridge.requestMessagesResend(connId, chatId, encoded)) return true
+        resendPending.removeAll(ids.toSet())
+        return false
+    }
+
+    private fun refetchUnsupported(chatId: String) {
+        if (chatId.isEmpty() || isNewsletterId(chatId) || proto(chatId) !== WaTransport) return
+        executor.execute {
+            if (state != "connected") return@execute
+            val keys = db.unsupportedToRefetch(chatId, REFETCH_BATCH)
+            if (requestResend(chatId, keys)) db.markRefetched(chatId, keys.map { it.first })
+        }
+    }
 
     override fun onMessage(
         chatId: String, msgId: String, senderId: String, text: String,

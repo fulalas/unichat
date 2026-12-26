@@ -2,15 +2,19 @@
 package wmbridge
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -18,11 +22,13 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	_ "github.com/mattn/go-sqlite3"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/proto/waAICommon"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -34,6 +40,7 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"go.mau.fi/whatsmeow/types/richresponse"
 	waLog "go.mau.fi/whatsmeow/util/log"
 )
 
@@ -1747,31 +1754,47 @@ func (p *progressFile) WriteAt(b []byte, off int64) (int, error) { return p.f.Wr
 func (p *progressFile) Truncate(size int64) error                { return p.f.Truncate(size) }
 func (p *progressFile) Stat() (os.FileInfo, error)               { return p.f.Stat() }
 
-func RequestMessageResend(connId int, chatId, senderId, msgId string) bool {
+func RequestMessagesResend(connId int, chatId string, keys string) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
 	}
 	client := c.getClient()
-	if client.Store.ID == nil {
+	if client.Store.ID == nil || !client.IsConnected() {
 		return false
 	}
 	chatJid, err := types.ParseJID(chatId)
 	if err != nil {
 		return false
 	}
-	senderJid, err := types.ParseJID(senderId)
-	if err != nil {
+	var reqs []*waE2E.PeerDataOperationRequestMessage_PlaceholderMessageResendRequest
+	for _, line := range strings.Split(keys, "\n") {
+		senderId, msgId, ok := strings.Cut(line, "|")
+		if !ok || msgId == "" {
+			continue
+		}
+		senderJid, _ := types.ParseJID(senderId)
+		reqs = append(reqs, &waE2E.PeerDataOperationRequestMessage_PlaceholderMessageResendRequest{
+			MessageKey: client.BuildMessageKey(chatJid, senderJid, msgId),
+		})
+	}
+	if len(reqs) == 0 {
 		return false
 	}
-	msg := client.BuildUnavailableMessageRequest(chatJid, senderJid, msgId)
+	msg := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		Type: waE2E.ProtocolMessage_PEER_DATA_OPERATION_REQUEST_MESSAGE.Enum(),
+		PeerDataOperationRequestMessage: &waE2E.PeerDataOperationRequestMessage{
+			PeerDataOperationRequestType:    waE2E.PeerDataOperationRequestType_PLACEHOLDER_MESSAGE_RESEND.Enum(),
+			PlaceholderMessageResendRequest: reqs,
+		},
+	}}
 	_, err = client.SendMessage(context.Background(), client.Store.ID.ToNonAD(), msg,
 		whatsmeow.SendRequestExtra{Peer: true})
 	if err != nil {
 		c.log(LogWarning, fmt.Sprintf("resend request error %v", err))
 		return false
 	}
-	c.log(LogDebug, fmt.Sprintf("resend requested: chat=%s msg=%s", chatId, msgId))
+	c.log(LogDebug, fmt.Sprintf("resend requested: chat=%s count=%d", chatId, len(reqs)))
 	return true
 }
 
@@ -2534,6 +2557,7 @@ func handleEvent(connId int, c *conn, rawEvt interface{}) {
 		requestContactsAsync(c)
 
 	case *events.Message:
+		liftBotMetadata(evt.RawMessage)
 		handleMessageFull(c, evt.Info, evt.Message, false, false, false, evt.IsViewOnce, false)
 
 	case *events.UndecryptableMessage:
@@ -2797,6 +2821,7 @@ func handleHistorySync(c *conn, historySync *events.HistorySync) {
 			status := webMessageInfo.GetStatus()
 			peerRead := status >= waWeb.WebMessageInfo_READ
 			played := status >= waWeb.WebMessageInfo_PLAYED
+			liftBotMetadata(message)
 			unwrapped := (&events.Message{RawMessage: message}).UnwrapRaw()
 			parsed = append(parsed, parsedMsg{messageInfo, unwrapped.Message, unwrapped.IsViewOnce,
 				peerRead, played, webMessageInfo.GetReactions(), webMessageInfo.GetPollUpdates()})
@@ -2831,16 +2856,21 @@ func handleHistorySync(c *conn, historySync *events.HistorySync) {
 					id, msg = target, inner
 				}
 				content, ok := getMessageContent(msg, false)
-				if !ok {
+				if !ok || content.msgType == unsupportedType {
 					continue
 				}
 				if p.viewOnce {
 					content = viewOnceContent(content)
 				}
-				c.listener.OnExportMessage(convChatId, id,
-					getUserId(client, &p.info.Chat, &p.info.Sender), content.text,
+				senderId := getUserId(client, &p.info.Chat, &p.info.Sender)
+				c.listener.OnExportMessage(convChatId, id, senderId, content.text,
 					p.info.IsFromMe, p.info.Timestamp.Unix(), content.msgType,
 					content.fileId, p.info.PushName, action == protoEdit)
+				for i, fileId := range content.extraFileIds {
+					c.listener.OnExportMessage(convChatId, fmt.Sprintf("%s-%d", id, i+1), senderId, "",
+						p.info.IsFromMe, p.info.Timestamp.Unix(), content.msgType,
+						fileId, p.info.PushName, action == protoEdit)
+				}
 			}
 			answerRequest()
 			continue
@@ -3005,6 +3035,11 @@ func handleMessageFull(c *conn, messageInfo types.MessageInfo, msg *waE2E.Messag
 		isRead, content.msgType, content.fileId, content.fileSize, content.latitude, content.longitude,
 		isHistory, isEdited, content.quotedId, content.quotedText,
 		content.quotedType, messageInfo.PushName, content.forwarded)
+	for i, fileId := range content.extraFileIds {
+		c.listener.OnMessage(chatId, fmt.Sprintf("%s-%d", messageInfo.ID, i+1), senderId, "", fromMe,
+			timeSent.Unix(), isRead, content.msgType, fileId, 0, 0, 0,
+			isHistory, isEdited, "", "", "", messageInfo.PushName, content.forwarded)
+	}
 	if len(content.pollOptions) > 0 {
 		c.listener.OnPoll(chatId, messageInfo.ID, strings.Join(content.pollOptions, pollSep), content.pollMulti)
 	}
@@ -3083,6 +3118,7 @@ type msgContent struct {
 	longitude  float64
 	pollOptions []string
 	pollMulti   bool
+	extraFileIds []string
 }
 
 const pollSep = "\x1e"
@@ -3383,7 +3419,168 @@ func getMessageContent(msg *waE2E.Message, ownSend bool) (msgContent, bool) {
 	if edited := msg.GetEditedMessage(); edited != nil {
 		return getMessageContent(edited.GetMessage(), ownSend)
 	}
+	if rich := msg.GetRichResponseMessage(); rich != nil {
+		if m, ok := richResponseContent(msg, rich); ok {
+			return m, true
+		}
+	}
+	if hasUnknownContent(msg) {
+		return msgContent{msgType: unsupportedType}, true
+	}
 	return msgContent{}, false
+}
+
+const unsupportedType = "unsupported"
+
+var metadataFields = map[protoreflect.Name]bool{
+	"senderKeyDistributionMessage": true, "fastRatchetKeySenderKeyDistributionMessage": true,
+	"messageContextInfo": true, "protocolMessage": true, "reactionMessage": true,
+	"encReactionMessage": true, "pollUpdateMessage": true, "encEventResponseMessage": true,
+	"encCommentMessage": true, "keepInChatMessage": true, "pinInChatMessage": true,
+	"stickerSyncRmrMessage": true, "secretEncryptedMessage": true, "albumMessage": true,
+	"messageHistoryBundle": true, "messageHistoryNotice": true, "groupRootKeyShare": true,
+	"rootSecretDistributeMessage": true, "call": true, "callLogMesssage": true, "bcallMessage": true,
+}
+
+func hasUnknownContent(msg *waE2E.Message) bool {
+	r := msg.ProtoReflect()
+	if len(r.GetUnknown()) > 0 {
+		return true
+	}
+	found := false
+	r.Range(func(fd protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
+		found = !metadataFields[fd.Name()]
+		return !found
+	})
+	return found
+}
+
+func richResponseContent(msg *waE2E.Message, rich *waE2E.AIRichResponseMessage) (msgContent, bool) {
+	m := fromContext(rich.GetContextInfo())
+	m.text = richResponseText(rich.GetUnifiedResponse().GetData())
+	var ids []string
+	for _, md := range msg.GetMessageContextInfo().GetBotMetadata().GetUnifiedResponseMutation().GetMediaDetailsMetadataList() {
+		img := botMediaImage(md.GetHighResMedia())
+		if img == nil {
+			img = botMediaImage(md.GetPreviewMedia())
+		}
+		if img != nil {
+			ids = append(ids, encodeFileId("img", img))
+		}
+	}
+	if len(ids) > 0 {
+		m.msgType, m.fileId, m.extraFileIds = "image", ids[0], ids[1:]
+	}
+	return m, m.text != "" || m.fileId != ""
+}
+
+func liftBotMetadata(m *waE2E.Message) {
+	var meta *waAICommon.BotMetadata
+	for ; m != nil; m = wrappedMessage(m) {
+		own := m.GetMessageContextInfo().GetBotMetadata()
+		hasMedia := own.GetUnifiedResponseMutation() != nil
+		if m.GetRichResponseMessage() != nil {
+			if meta != nil && !hasMedia {
+				if m.MessageContextInfo == nil {
+					m.MessageContextInfo = new(waE2E.MessageContextInfo)
+				}
+				m.MessageContextInfo.BotMetadata = meta
+			}
+			return
+		}
+		if meta == nil && hasMedia {
+			meta = own
+		}
+	}
+}
+
+func wrappedMessage(m *waE2E.Message) *waE2E.Message {
+	for _, inner := range []*waE2E.Message{
+		m.GetDeviceSentMessage().GetMessage(), m.GetBotForwardedMessage().GetMessage(),
+		m.GetBotInvokeMessage().GetMessage(), m.GetEphemeralMessage().GetMessage(),
+		m.GetEditedMessage().GetMessage(), m.GetProtocolMessage().GetEditedMessage(),
+	} {
+		if inner != nil {
+			return inner
+		}
+	}
+	return nil
+}
+
+func botMediaImage(media *waAICommon.BotMediaMetadata) *waE2E.ImageMessage {
+	dec := func(s string) []byte {
+		b, _ := base64.StdEncoding.DecodeString(s)
+		return b
+	}
+	key, sha, encSha := dec(media.GetMediaKey()), dec(media.GetFileSHA256()), dec(media.GetFileEncSHA256())
+	if media.GetDirectPath() == "" || len(key) != 32 || len(sha) != sha256.Size || len(encSha) != sha256.Size {
+		return nil
+	}
+	return &waE2E.ImageMessage{
+		DirectPath:        proto.String(media.GetDirectPath()),
+		Mimetype:          proto.String(media.GetMimetype()),
+		MediaKey:          key,
+		FileSHA256:        sha,
+		FileEncSHA256:     encSha,
+		MediaKeyTimestamp: proto.Int64(media.GetMediaKeyTimestamp() / 1000),
+	}
+}
+
+var sandboxImageLink = regexp.MustCompile(`!\[[^\]]*\]\(sandbox:[^)]*\)`)
+
+const maxRichResponseSize = 1 << 20
+
+func richResponseText(data []byte) string {
+	if zr, err := gzip.NewReader(bytes.NewReader(data)); err == nil {
+		raw, err := io.ReadAll(io.LimitReader(zr, maxRichResponseSize+1))
+		if err != nil || len(raw) > maxRichResponseSize {
+			return ""
+		}
+		data = raw
+	}
+	var outer struct {
+		PassthroughPayload struct {
+			JarvisEnvelope string `json:"jarvis_envelope"`
+		} `json:"passthrough_payload"`
+		richresponse.RichResponse
+	}
+	if json.Unmarshal(data, &outer) != nil {
+		return ""
+	}
+	var env struct {
+		StreamEventRow struct {
+			DisplayText string `json:"display_text"`
+		} `json:"stream_event_row"`
+	}
+	if json.Unmarshal([]byte(outer.PassthroughPayload.JarvisEnvelope), &env) == nil {
+		if text := strings.TrimSpace(sandboxImageLink.ReplaceAllString(env.StreamEventRow.DisplayText, "")); text != "" {
+			return text
+		}
+	}
+	var parts []string
+	for _, s := range outer.Sections {
+		if s.Model == nil {
+			continue
+		}
+		for _, p := range s.Model.GetPrimitives() {
+			if t := primitiveText(p); t != "" {
+				parts = append(parts, t)
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func primitiveText(p richresponse.Primitive) (text string) {
+	if p == nil {
+		return ""
+	}
+	defer func() {
+		if recover() != nil {
+			text = ""
+		}
+	}()
+	return strings.TrimSpace(p.String())
 }
 
 func strFromJid(jid types.JID) string {

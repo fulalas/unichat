@@ -119,6 +119,11 @@ val CAPTION_TYPES = setOf("image", "video", "gif")
 
 const val UNDECRYPTABLE_TYPE = "undecryptable"
 
+const val UNSUPPORTED_TYPE = "unsupported"
+
+fun albumParentId(msgId: String): String? =
+    msgId.substringBeforeLast('-', "").takeIf { it.isNotEmpty() && msgId.substringAfterLast('-').toIntOrNull() != null }
+
 const val CALL_LOG_TYPE = "call_log"
 
 private const val REMOTE_ONLY = "msg_type<>'$CALL_LOG_TYPE'"
@@ -126,6 +131,7 @@ private const val REMOTE_ONLY = "msg_type<>'$CALL_LOG_TYPE'"
 val LABEL_ONLY_TYPES: Map<String, Pair<String, Int>> = mapOf(
     "viewonce" to ("🔒" to R.string.view_once_label),
     UNDECRYPTABLE_TYPE to ("⏳" to R.string.undecryptable_label),
+    UNSUPPORTED_TYPE to ("❓" to R.string.unsupported_label),
     "contact" to ("👤" to R.string.contact_label),
     "event" to ("📅" to R.string.event_label),
     "groupinvite" to ("👥" to R.string.group_invite_label),
@@ -205,7 +211,7 @@ fun reactionPreview(
     else ctx.getString(R.string.reacted_to, who, shown, quoted)
 }
 
-class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
+class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
 
     private val ctx: Context = context.applicationContext
 
@@ -244,7 +250,15 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
                 "choices TEXT NOT NULL, voted_at INTEGER NOT NULL DEFAULT 0," +
                 "PRIMARY KEY(chat_id, msg_id, voter_id))"
 
-        private val MESSAGE_SIDE_TABLES = listOf("reactions", "polls", "poll_votes")
+        private val MESSAGE_SIDE_TABLES = listOf("reactions", "polls", "poll_votes", "refetched")
+
+        private const val CREATE_REFETCHED =
+            "CREATE TABLE IF NOT EXISTS refetched(" +
+                "chat_id TEXT NOT NULL, msg_id TEXT NOT NULL, PRIMARY KEY(chat_id, msg_id))"
+
+        private const val CREATE_UNSUPPORTED_INDEX =
+            "CREATE INDEX IF NOT EXISTS idx_msg_unsupported ON messages(chat_id, time_sent) " +
+                "WHERE msg_type='$UNSUPPORTED_TYPE'"
 
         private const val CREATE_STICKERS =
             "CREATE TABLE IF NOT EXISTS stickers(" +
@@ -375,12 +389,15 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
         db.execSQL(CREATE_POLL_VOTES)
         db.execSQL(CREATE_STICKERS)
         db.execSQL(CREATE_SERVER_ID_INDEX)
+        db.execSQL(CREATE_REFETCHED)
+        db.execSQL(CREATE_UNSUPPORTED_INDEX)
     }
 
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         db.execSQL("DROP TABLE IF EXISTS link_previews")
         db.execSQL("DROP TABLE IF EXISTS deleted_chats")
         db.execSQL("DROP TABLE IF EXISTS revoked_messages")
+        db.execSQL("DROP TABLE IF EXISTS refetched")
         db.execSQL("DROP TABLE IF EXISTS reactions")
         db.execSQL("DROP TABLE IF EXISTS polls")
         db.execSQL("DROP TABLE IF EXISTS poll_votes")
@@ -589,6 +606,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
                 db.execSQL("DROP TABLE polls_old")
             }
         }
+        if (oldVersion < 51) {
+            db.execSQL(CREATE_REFETCHED)
+            db.execSQL(CREATE_UNSUPPORTED_INDEX)
+        }
     }
 
     private fun <T> queryList(sql: String, args: Array<String>?, map: (Cursor) -> T): List<T> {
@@ -734,7 +755,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
         val fromOriginal = "(edited=1 AND excluded.edited=0)"
         val keepText = "excluded.text='' OR $fromOriginal OR " +
             "(excluded.edited=1 AND excluded.edit_time<edit_time)"
-        val fillFromOriginal = "msg_type='$UNDECRYPTABLE_TYPE' OR $fromOriginal"
+        val fillFromOriginal = "msg_type IN ('$UNDECRYPTABLE_TYPE','$UNSUPPORTED_TYPE') OR $fromOriginal"
         writableDatabase.execSQL(
             "INSERT INTO messages(chat_id, id, sender_id, text, from_me, time_sent, is_read, msg_type, file_id, file_size, edited, edit_time, quoted_id, quoted_text, quoted_type, sender_name, forwarded, latitude, longitude) " +
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) " +
@@ -766,10 +787,12 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
     }
 
     fun isRevoked(chatId: String, msgId: String): Boolean = queryFirst(
-        "SELECT 1 FROM revoked_messages WHERE chat_id=? AND id=?", arrayOf(chatId, msgId)
+        "SELECT 1 FROM revoked_messages WHERE chat_id=? AND id IN (?,?)",
+        arrayOf(chatId, msgId, albumParentId(msgId) ?: msgId)
     ) { true } ?: false
 
-    fun revokeMessages(chatId: String, msgIds: Collection<String>) = writableDatabase.transact {
+    fun revokeMessages(chatId: String, ids: Collection<String>) = writableDatabase.transact {
+        val msgIds = ids + ids.flatMap { id -> albumParts(chatId, id).map { it.first } }
         for (msgId in msgIds) {
             execSQL("INSERT OR IGNORE INTO revoked_messages(chat_id, id) VALUES(?,?)", arrayOf(chatId, msgId))
         }
@@ -968,6 +991,19 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
         arrayOf(chatId, limit.toString())
     ) { it.getString(0) }
 
+    fun unsupportedToRefetch(chatId: String, limit: Int): List<Pair<String, String>> = queryList(
+        "SELECT id, sender_id FROM messages m WHERE chat_id=? AND msg_type='$UNSUPPORTED_TYPE' " +
+            "AND NOT EXISTS(SELECT 1 FROM refetched r WHERE r.chat_id=m.chat_id AND r.msg_id=m.id) " +
+            "ORDER BY time_sent DESC LIMIT ?",
+        arrayOf(chatId, limit.toString())
+    ) { Pair(it.getString(0), it.getString(1)) }
+
+    fun markRefetched(chatId: String, msgIds: Collection<String>) = writableDatabase.transact {
+        for (id in msgIds) {
+            execSQL("INSERT OR IGNORE INTO refetched(chat_id, msg_id) VALUES(?,?)", arrayOf(chatId, id))
+        }
+    }
+
     fun emptyContactSenders(chatId: String, limit: Int): List<Pair<String, String>> = queryList(
         "SELECT id, sender_id FROM messages " +
             "WHERE chat_id=? AND msg_type='contact' AND text='' " +
@@ -1161,13 +1197,15 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 50) {
         )
     }
 
-    fun albumFileIds(chatId: String, msgId: String): List<String> = queryList(
-        "SELECT id, file_id FROM messages WHERE chat_id=? AND id LIKE ? AND file_id!=''",
-        arrayOf(chatId, "$msgId-%")
+    private fun albumParts(chatId: String, msgId: String): List<Pair<String, String>> = queryList(
+        "SELECT id, file_id FROM messages WHERE chat_id=? AND id>? AND id<?",
+        arrayOf(chatId, "$msgId-", "$msgId.")
     ) { it.getString(0) to it.getString(1) }
-        .filter { (id, _) -> id.substringAfterLast('-').toIntOrNull() != null }
+        .filter { (id, _) -> albumParentId(id) == msgId }
         .sortedBy { (id, _) -> id.substringAfterLast('-').toInt() }
-        .map { (_, fileId) -> fileId }
+
+    fun albumFileIds(chatId: String, msgId: String): List<String> =
+        albumParts(chatId, msgId).map { it.second }.filter { it.isNotEmpty() }
 
     fun latestUnread(chatId: String, remoteOnly: Boolean = false): MessageRow? = oneMessage(
         chatId,
