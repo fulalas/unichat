@@ -479,4 +479,5 @@
         <item quantity="one">%1$d neue Nachricht</item>
         <item quantity="other">%1$d neue Nachrichten</item>
     </plurals>
+    <string name="no_archived_chats">Noch keine archivierten Chats</string>
 </resources>

@@ -480,4 +480,5 @@
         <item quantity="many">%1$d nouveaux messages</item>
         <item quantity="other">%1$d nouveaux messages</item>
     </plurals>
+    <string name="no_archived_chats">Pas encore de discussion archivée</string>
 </resources>

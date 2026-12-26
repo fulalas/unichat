@@ -305,6 +305,7 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
     private fun applyFilter() {
         if (query.isEmpty()) {
             submitChats(allChats)
+            emptyText.setText(if (showArchived) R.string.no_archived_chats else R.string.no_chats)
             emptyText.visibility = if (allChats.isEmpty()) View.VISIBLE else View.GONE
             return
         }
@@ -341,6 +342,7 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
                     }
                 val results = known + newOnes
                 submitChats(results)
+                emptyText.setText(R.string.no_chats)
                 emptyText.visibility = if (results.isEmpty()) View.VISIBLE else View.GONE
             }
         }

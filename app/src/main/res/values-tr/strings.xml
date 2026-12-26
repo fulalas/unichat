@@ -479,4 +479,5 @@
         <item quantity="one">%1$d yeni mesaj</item>
         <item quantity="other">%1$d yeni mesaj</item>
     </plurals>
+    <string name="no_archived_chats">Henüz arşivlenmiş sohbet yok</string>
 </resources>
