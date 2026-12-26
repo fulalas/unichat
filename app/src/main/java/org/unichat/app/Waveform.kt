@@ -24,10 +24,11 @@ object Waveform {
     private val cache = LruCache<String, ByteArray>(128)
     private val missing = ConcurrentHashMap<String, String>()
 
-    private class Pending(var msg: MessageRow, val callbacks: MutableList<(ByteArray) -> Unit>)
+    val EMPTY = ByteArray(0)
 
-    private val pending = HashMap<String, Pending>()
+    private val pending = HashMap<String, MutableList<(ByteArray) -> Unit>>()
     private val lookups = Executors.newSingleThreadExecutor()
+    private val fetcher = Executors.newSingleThreadExecutor()
     private val decoder = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
@@ -36,16 +37,19 @@ object Waveform {
         from until maxOf(from + 1, (i + 1) * size / count).coerceAtMost(size)
     }
 
-    private fun normalized(levels: DoubleArray): ByteArray? {
+    private fun normalized(levels: List<Double>): ByteArray? {
         val top = levels.maxOrNull()?.takeIf { it > 0 } ?: return null
         return ByteArray(levels.size) { (levels[it] / top * 100).toInt().toByte() }
     }
 
     fun fromAmplitudes(samples: List<Int>): ByteArray {
-        if (samples.isEmpty()) return ByteArray(0)
-        val levels = buckets(samples.size, BARS).map { r -> r.maxOf { samples[it] }.toDouble() }
-        return normalized(levels.toDoubleArray()) ?: ByteArray(0)
+        if (samples.isEmpty()) return EMPTY
+        return normalized(buckets(samples.size, BARS).map { r -> r.maxOf { samples[it] }.toDouble() }) ?: EMPTY
     }
+
+    fun fromTelegramContent(content: org.json.JSONObject?): ByteArray? =
+        content?.optJSONObject("voice_note")?.optString("waveform")?.takeIf { it.isNotEmpty() }
+            ?.let(::fromTelegram)?.takeIf { it.isNotEmpty() }
 
     fun forget(chatId: String, msgId: String) {
         val k = Bridge.msgKey(chatId, msgId)
@@ -58,43 +62,41 @@ object Waveform {
     fun load(msg: MessageRow, done: (ByteArray) -> Unit) {
         val k = Bridge.msgKey(msg.chatId, msg.id)
         if (missing[k] == msg.filePath) return
+        val attempt = k + "\u0000" + msg.filePath
         synchronized(pending) {
-            pending[k]?.let { p ->
-                p.callbacks.add(done)
-                if (msg.filePath.isNotEmpty()) p.msg = msg
-                return
-            }
-            pending[k] = Pending(msg, mutableListOf(done))
+            pending[attempt]?.let { it.add(done); return }
+            pending[attempt] = mutableListOf(done)
         }
-        start(k, msg)
+        lookups.execute {
+            val stored = Bridge.db.waveform(msg.chatId, msg.id)
+            if (stored != null) return@execute finish(k, attempt, msg, stored, save = false)
+            fetcher.execute {
+                val embedded = Bridge.embeddedWaveform(msg)
+                when {
+                    embedded != null -> finish(k, attempt, msg, embedded, save = true)
+                    msg.filePath.isEmpty() -> finish(k, attempt, msg, null, save = false)
+                    else -> decoder.execute { finish(k, attempt, msg, compute(msg.filePath), save = true) }
+                }
+            }
+        }
     }
 
-    private fun start(k: String, msg: MessageRow) = lookups.execute {
-        val stored = Bridge.db.waveform(msg.chatId, msg.id) ?: Bridge.embeddedWaveform(msg)
-        when {
-            stored != null -> finish(k, msg, stored)
-            msg.filePath.isNotEmpty() -> decoder.execute { finish(k, msg, compute(msg.filePath)) }
-            else -> finish(k, msg, null)
-        }
-    }
-
-    private fun finish(k: String, attempted: MessageRow, bars: ByteArray?) {
-        val found = bars != null && bars.isNotEmpty()
-        val p = synchronized(pending) {
-            val p = pending[k]
-            if (!found && p != null && p.msg.filePath != attempted.filePath) {
-                start(k, p.msg)
-                return
+    private fun finish(k: String, attempt: String, msg: MessageRow, bars: ByteArray?, save: Boolean) {
+        val prefix = k + "\u0000"
+        if (bars == null || bars.isEmpty()) {
+            synchronized(pending) {
+                val own = pending.remove(attempt).orEmpty()
+                val other = pending.keys.firstOrNull { it.startsWith(prefix) }
+                if (other != null) pending[other]?.addAll(own) else missing[k] = msg.filePath
             }
-            pending.remove(k)
-        }
-        if (!found) {
-            missing[k] = attempted.filePath
             return
         }
-        Bridge.db.addWaveform(attempted.chatId, attempted.id, bars!!)
+        val callbacks = synchronized(pending) {
+            pending.keys.filter { it.startsWith(prefix) }.flatMap { pending.remove(it).orEmpty() }
+        }
+        if (save) Bridge.db.addWaveform(msg.chatId, msg.id, bars)
         cache.put(k, bars)
-        main.post { p?.callbacks?.forEach { it(bars) } }
+        main.post { callbacks.forEach { it(bars) } }
     }
 
     fun fromTelegram(encoded: String): ByteArray {
@@ -136,8 +138,7 @@ object Waveform {
             codec = dec
             dec.configure(format, null, null, 0)
             dec.start()
-            var energy = DoubleArray(256)
-            var frames = 0
+            val energy = ArrayList<Double>()
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             while (true) {
@@ -164,15 +165,13 @@ object Waveform {
                         val s = samples.get().toDouble()
                         sum += s * s
                     }
-                    if (frames == energy.size) energy = energy.copyOf(frames * 2)
-                    energy[frames++] = sqrt(sum / n)
+                    energy.add(sqrt(sum / n))
                 }
                 dec.releaseOutputBuffer(outIndex, false)
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
             }
-            if (frames == 0) return null
-            val levels = buckets(frames, BARS).map { r -> r.sumOf { energy[it] } / (r.last - r.first + 1) }
-            normalized(levels.toDoubleArray())
+            if (energy.isEmpty()) return null
+            normalized(buckets(energy.size, BARS).map { r -> r.map { energy[it] }.average() })
         } catch (_: Exception) {
             null
         } finally {
@@ -188,8 +187,9 @@ class WaveformDrawable(private val played: Int, private val rest: Int, density: 
     private val barWidth = 2.5f * density
     private val gap = 2f * density
 
-    var bars: ByteArray = ByteArray(0)
+    var bars: ByteArray = Waveform.EMPTY
         set(value) {
+            if (value === field) return
             field = value
             rebuild()
         }
@@ -200,9 +200,8 @@ class WaveformDrawable(private val played: Int, private val rest: Int, density: 
         val width = bounds.width()
         val count = if (width <= 0) 0 else maxOf(1, ((width + gap) / (barWidth + gap)).toInt())
         levels = if (bars.isEmpty()) IntArray(count)
-        else Waveform.buckets(bars.size, count).map { r ->
-            (r.sumOf { bars[it].toInt().coerceIn(0, 100) } / (r.last - r.first + 1))
-        }.toIntArray()
+        else Waveform.buckets(bars.size, count).map { r -> r.map { bars[it].toInt().coerceIn(0, 100) }.average().toInt() }
+            .toIntArray()
         invalidateSelf()
     }
 

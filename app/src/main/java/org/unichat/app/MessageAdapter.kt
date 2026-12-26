@@ -223,7 +223,7 @@ class MessageAdapter(
     private fun applyWaveform(holder: Holder, msg: MessageRow) {
         val key = Bridge.msgKey(msg.chatId, msg.id)
         holder.waveKey = key
-        holder.wave.bars = Waveform.cached(msg) ?: ByteArray(0).also {
+        holder.wave.bars = Waveform.cached(msg) ?: Waveform.EMPTY.also {
             Waveform.load(msg) { bars -> if (holder.waveKey == key) holder.wave.bars = bars }
         }
     }

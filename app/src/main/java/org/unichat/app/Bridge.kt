@@ -260,6 +260,7 @@ object Bridge : BridgeListener {
         fun sendLocation(chatId: String, msgId: String, latitude: Double, longitude: Double): String
         fun sendContact(chatId: String, msgId: String, name: String, numbers: List<String>): String
         val gifAsVideo: Boolean get() = false
+        fun embeddedWaveform(msg: MessageRow): ByteArray? = fileIdWaveform(msg)
         fun canReuseMedia(target: String, source: MessageRow): Boolean = false
         fun forwardMedia(target: String, msgId: String, source: MessageRow): String = ""
 
@@ -721,7 +722,6 @@ object Bridge : BridgeListener {
 
         override val gifAsVideo = true
 
-
         override fun canReuseMedia(target: String, source: MessageRow): Boolean =
             isWaId(source.chatId) && !isNewsletterId(target) && !isNewsletterId(source.chatId) &&
                 System.currentTimeMillis() / 1000 - source.timeSent < REUSE_MEDIA_MAX_AGE_S &&
@@ -844,6 +844,8 @@ object Bridge : BridgeListener {
     }
 
     private object TgTransport : Protocol {
+        override fun embeddedWaveform(msg: MessageRow) = Tg.voiceWaveform(msg.chatId, msg.id)
+
         override fun canReuseMedia(target: String, source: MessageRow): Boolean =
             isTg(source.chatId) && source.msgType != "poll" && baseMessageId(source.id).toLongOrNull() != null
 
@@ -1283,8 +1285,9 @@ object Bridge : BridgeListener {
     private fun syncsDeleteForMe(msg: MessageRow) =
         !msg.sendFailed && !msg.id.startsWith(LOCAL_ID) && albumParentId(msg.id) == null
 
-    fun embeddedWaveform(msg: MessageRow): ByteArray? {
-        if (isTg(msg.chatId)) return Tg.voiceWaveform(msg.chatId, msg.id)
+    fun embeddedWaveform(msg: MessageRow): ByteArray? = proto(msg.chatId).embeddedWaveform(msg)
+
+    private fun fileIdWaveform(msg: MessageRow): ByteArray? {
         if (msg.fileId.isEmpty()) return null
         val bars = mediaInfo(msg.fileId)?.optJSONArray("waveform") ?: return null
         return ByteArray(bars.length()) { bars.optInt(it).toByte() }.takeIf { it.isNotEmpty() }
