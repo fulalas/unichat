@@ -583,7 +583,7 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
                     for (chat in chats) if (chat.pinned != pin) Bridge.setPinned(chat.id, pin)
                     mode.finish()
                 }
-                M_DELETE -> showDeleteChatDialog(chats)
+                M_DELETE -> deleteChatDialog(this@MainActivity, chats.map { it.id }) { actionMode?.finish() }.show()
                 M_LEAVE -> leaveChatDialog(this@MainActivity, chats.map { it.id }) { actionMode?.finish() }.show()
                 M_OPEN_OTHER -> { openOnOtherAccount(chats[0]); mode.finish() }
             }
@@ -614,24 +614,6 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
                 openChat(id, name.ifEmpty { label })
             }
         }
-    }
-
-    private fun showDeleteChatDialog(chats: List<ChatRow>) {
-        val deleteMedia = booleanArrayOf(true)
-        val title =
-            if (chats.size == 1) getString(R.string.delete_chat_title)
-            else getString(R.string.delete_chats_title, chats.size)
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setMultiChoiceItems(
-                arrayOf(getString(R.string.delete_chat_media)), deleteMedia
-            ) { _, _, isChecked -> deleteMedia[0] = isChecked }
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.delete_chat) { _, _ ->
-                for (chat in chats) Bridge.deleteChat(chat.id, deleteMedia[0])
-                actionMode?.finish()
-            }
-            .show()
     }
 
     private fun showAboutDialog() {

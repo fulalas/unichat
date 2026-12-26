@@ -979,6 +979,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
         "SELECT pinned FROM chats WHERE id=?", arrayOf(chatId)
     ) { it.getInt(0) != 0 } ?: false
 
+    fun isMuted(chatId: String): Boolean = queryFirst(
+        "SELECT muted FROM chats WHERE id=?", arrayOf(chatId)
+    ) { it.getInt(0) != 0 } ?: false
+
     fun isArchived(chatId: String): Boolean = queryFirst(
         "SELECT archived FROM chats WHERE id=?", arrayOf(chatId)
     ) { it.getInt(0) != 0 } ?: false

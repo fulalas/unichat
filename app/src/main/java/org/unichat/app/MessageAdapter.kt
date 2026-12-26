@@ -13,6 +13,7 @@ import android.text.Spannable
 import android.text.SpannableString
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
+import android.text.style.URLSpan
 import android.util.LruCache
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -988,11 +989,28 @@ class MessageAdapter(
         if (linkable) {
             android.text.util.Linkify.addLinks(holder.text, android.text.util.Linkify.WEB_URLS)
             val sp = holder.text.text as? Spannable
-            if (sp != null) for (s in sp.getSpans(0, sp.length, HighlightSpan::class.java)) {
-                val start = sp.getSpanStart(s)
-                val end = sp.getSpanEnd(s)
-                sp.removeSpan(s)
-                sp.setSpan(s, start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (sp != null) {
+                for (u in sp.getSpans(0, sp.length, URLSpan::class.java)) {
+                    val start = sp.getSpanStart(u)
+                    if (start < 0) continue
+                    val end = sp.getSpanEnd(u)
+                    val stretched = LinkPreview.quotedUrlEnd(sp, start, end)
+                    if (stretched == end) continue
+                    for (inner in sp.getSpans(end, stretched, URLSpan::class.java)) {
+                        if (sp.getSpanStart(inner) >= end) sp.removeSpan(inner)
+                    }
+                    sp.removeSpan(u)
+                    sp.setSpan(
+                        URLSpan(u.url + sp.subSequence(end, stretched)), start, stretched,
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                for (s in sp.getSpans(0, sp.length, HighlightSpan::class.java)) {
+                    val start = sp.getSpanStart(s)
+                    val end = sp.getSpanEnd(s)
+                    sp.removeSpan(s)
+                    sp.setSpan(s, start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
             }
         }
         bindLinkPreview(holder, msg, linkable)

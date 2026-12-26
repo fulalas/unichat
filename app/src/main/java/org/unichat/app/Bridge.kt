@@ -1336,7 +1336,10 @@ object Bridge : BridgeListener {
         db.clearScroll(chatId)
         historyAnchor.remove(chatId)
         historyExhausted.remove(chatId)
-        appContext?.let { Prefs.clearHistoryComplete(it, chatId) }
+        appContext?.let {
+            Prefs.clearHistoryComplete(it, chatId)
+            Prefs.setDraft(it, chatId, "")
+        }
         appContext?.let { ctx -> notifyExecutor.execute { Notifications.cancel(ctx, chatId) } }
         notifyChatsChanged()
         if (mediaPaths.isNotEmpty()) mediaExecutor.execute {

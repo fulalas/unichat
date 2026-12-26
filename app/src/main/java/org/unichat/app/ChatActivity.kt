@@ -1422,13 +1422,21 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
 
     private fun showChatMenu(anchor: android.view.View) {
         val popup = android.widget.PopupMenu(this, anchor)
+        val muted = Bridge.db.isMuted(chatId)
+        val archived = Bridge.db.isArchived(chatId)
+        popup.menu.add(0, 4, 0, if (muted) R.string.unmute_chat else R.string.mute_chat)
+        popup.menu.add(0, 5, 0, if (archived) R.string.unarchive_chat else R.string.archive_chat)
         if (Accounts.ofChat(chatId).historySync) popup.menu.add(0, 1, 0, R.string.sync_all)
-        popup.menu.add(0, 2, 1, R.string.export_chat)
+        popup.menu.add(0, 2, 0, R.string.export_chat)
+        popup.menu.add(0, 6, 0, R.string.delete_chat)
         if (Bridge.canLeave(chatId)) {
-            popup.menu.add(0, 3, 2, leaveLabel(listOf(chatId)))
+            popup.menu.add(0, 3, 0, leaveLabel(listOf(chatId)))
         }
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
+                4 -> { Bridge.setMuted(chatId, !muted); true }
+                5 -> { Bridge.setArchived(chatId, !archived); true }
+                6 -> { deleteChatDialog(this, listOf(chatId)) { input.text.clear(); finish() }.show().tracked(); true }
                 1 -> {
                     if (!Bridge.syncAllHistory(chatId)) {
                         Toast.makeText(this, R.string.history_busy, Toast.LENGTH_SHORT).show()

@@ -139,7 +139,9 @@ object LinkPreview {
         if (text.indexOf('.') < 0) return null
         val matcher = android.util.Patterns.WEB_URL.matcher(text)
         while (matcher.find()) {
-            val raw = matcher.group().trimEnd('*', '_')
+            val start = matcher.start()
+            val cut = start + matcher.group().trimEnd('*', '_').length
+            val raw = text.substring(start, quotedUrlEnd(text, start, cut))
             val scheme = raw.substringBefore("://", "")
             if (scheme.isNotEmpty() && !scheme.equals("http", true) &&
                 !scheme.equals("https", true)
@@ -149,9 +151,24 @@ object LinkPreview {
             val withScheme = if (scheme.isEmpty()) "http://$raw" else raw
             val host = runCatching { URL(withScheme).host }.getOrNull().orEmpty()
             if (!host.contains('.')) continue
-            return withScheme to matcher.start() + raw.length
+            return withScheme to start + raw.length
         }
         return null
+    }
+
+    private val QUOTED_URL = Regex("""(?:[^\s<>"']|(?<=[=+])"[^\s<>"]*"|(?<=[=+])'[^\s<>']*')+""")
+
+    fun quotedUrlEnd(text: CharSequence, start: Int, end: Int): Int {
+        val match = QUOTED_URL.matchAt(text, start) ?: return end
+        var stop = match.range.last + 1
+        while (stop > end) {
+            val c = text[stop - 1]
+            val unbalanced = c == ')' &&
+                text.subSequence(start, stop).count { it == ')' } > text.subSequence(start, stop).count { it == '(' }
+            if (c in ".,;:!?*_" || unbalanced) stop-- else break
+        }
+        if (stop <= end) return end
+        return if (text.subSequence(end, stop).any { it == '"' || it == '\'' }) stop else end
     }
 
     fun request(ctx: Context, url: String, onReady: (Row) -> Unit) {
