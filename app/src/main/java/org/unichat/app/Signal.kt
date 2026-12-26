@@ -163,8 +163,8 @@ object Signal : BridgeListener {
         Bridge.runOnUi { onDone(err) }
     }
 
-    fun registerRequestCode(onDone: (String) -> Unit) = control.execute {
-        val err = registerStep(sg("register_request_code", "voice" to false))
+    fun registerRequestCode(voice: Boolean = false, onDone: (String) -> Unit) = control.execute {
+        val err = registerStep(sg("register_request_code", "voice" to voice))
         Bridge.runOnUi { onDone(err) }
     }
 

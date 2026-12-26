@@ -16,6 +16,7 @@ class SignalRegisterActivity : BaseActivity() {
     private lateinit var code: EditText
     private lateinit var sendCode: Button
     private lateinit var verify: Button
+    private lateinit var callCode: Button
     private lateinit var status: TextView
     private lateinit var captcha: WebView
     private lateinit var form: View
@@ -34,6 +35,7 @@ class SignalRegisterActivity : BaseActivity() {
         code = findViewById(R.id.sgCode)
         sendCode = findViewById(R.id.sgSendCode)
         verify = findViewById(R.id.sgVerify)
+        callCode = findViewById(R.id.sgCallCode)
         status = findViewById(R.id.sgRegStatus)
         captcha = findViewById(R.id.sgCaptcha)
 
@@ -43,6 +45,7 @@ class SignalRegisterActivity : BaseActivity() {
         }
         sendCode.setOnClickListener { confirmTakeover() }
         verify.setOnClickListener { submitCode() }
+        callCode.setOnClickListener { requestCode(voice = true) }
     }
 
     private fun gone(): Boolean = isFinishing || isDestroyed
@@ -106,14 +109,15 @@ class SignalRegisterActivity : BaseActivity() {
         }
     }
 
-    private fun requestCode() {
+    private fun requestCode(voice: Boolean = false) {
         busy(true, R.string.signal_sending_code)
-        Signal.registerRequestCode { err ->
+        Signal.registerRequestCode(voice) { err ->
             if (gone()) return@registerRequestCode
             if (err.isNotEmpty()) return@registerRequestCode fail(err)
-            busy(false, R.string.signal_code_sent)
+            busy(false, if (voice) R.string.signal_code_calling else R.string.signal_code_sent)
             code.visibility = View.VISIBLE
             verify.visibility = View.VISIBLE
+            callCode.visibility = if (voice) View.GONE else View.VISIBLE
             code.requestFocus()
         }
     }
@@ -137,11 +141,13 @@ class SignalRegisterActivity : BaseActivity() {
         status.setText(msgRes)
         sendCode.isEnabled = !working
         verify.isEnabled = !working
+        callCode.isEnabled = !working
     }
 
     private fun fail(code: String) {
         sendCode.isEnabled = true
         verify.isEnabled = true
+        callCode.isEnabled = true
         status.text = Signal.errorText(this, code)
     }
 

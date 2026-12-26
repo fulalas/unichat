@@ -37,6 +37,8 @@
     <string name="signal_captcha_checking">Captcha controleren…</string>
     <string name="signal_sending_code">Code versturen…</string>
     <string name="signal_code_sent">Code verstuurd.</string>
+    <string name="signal_call_code">Bel me met de code</string>
+    <string name="signal_code_calling">Je wordt gebeld met de code.</string>
     <string name="signal_registering">Registreren…</string>
     <string name="signal_registered">Signal geregistreerd</string>
     <string name="signal_pin_title">Signal-contacten herstellen</string>

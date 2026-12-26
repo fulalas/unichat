@@ -209,6 +209,7 @@ class MessageAdapter(
                     }
                 )
         }
+        applyWaveform(holder, msg.filePath)
         val speedLabel = AudioPlayer.speedLabel
         if (holder.audioSpeed.text != speedLabel) holder.audioSpeed.text = speedLabel
         val duration = if (current) fmtSecs(AudioPlayer.positionMs) else msg.text
@@ -218,6 +219,50 @@ class MessageAdapter(
                 if (current) maxOf(AudioPlayer.durationMs, 1) else maxOf(parseDurationMs(msg.text), 1)
             holder.audioSeek.progress = if (current) AudioPlayer.positionMs else 0
         }
+    }
+
+    class SeekLook(
+        val drawable: android.graphics.drawable.Drawable?,
+        val tint: android.content.res.ColorStateList?,
+        val backTint: android.content.res.ColorStateList?,
+        val minHeight: Int,
+        val maxHeight: Int,
+    )
+
+    private fun applyWaveform(holder: Holder, path: String) {
+        val seek = holder.audioSeek
+        val look = holder.seekLook ?: SeekLook(
+            seek.progressDrawable, seek.progressTintList, seek.progressBackgroundTintList, seek.minHeight, seek.maxHeight,
+        ).also { holder.seekLook = it }
+        if (path.isEmpty()) return restoreSeek(seek, look)
+        if (seek.tag == path) return
+        seek.tag = path
+        val bars = Waveform.cached(path)
+        if (bars != null) return showWaveform(seek, look, bars)
+        restoreSeek(seek, look)
+        seek.tag = path
+        Waveform.load(path) { if (seek.tag == path) showWaveform(seek, look, it) }
+    }
+
+    private fun showWaveform(seek: SeekBar, look: SeekLook, bars: ByteArray) {
+        val played = look.tint?.defaultColor ?: android.graphics.Color.GRAY
+        val rest = look.backTint?.defaultColor ?: android.graphics.Color.LTGRAY
+        val height = (28 * seek.resources.displayMetrics.density).toInt()
+        seek.progressTintList = null
+        seek.progressBackgroundTintList = null
+        seek.minHeight = height
+        seek.maxHeight = height
+        seek.progressDrawable = WaveformDrawable(bars, played, rest)
+    }
+
+    private fun restoreSeek(seek: SeekBar, look: SeekLook) {
+        seek.tag = null
+        if (seek.progressDrawable !is WaveformDrawable) return
+        seek.progressDrawable = look.drawable
+        seek.progressTintList = look.tint
+        seek.progressBackgroundTintList = look.backTint
+        seek.minHeight = look.minHeight
+        seek.maxHeight = look.maxHeight
     }
 
     private var quoteNames: Map<String, QuotedPreview> = emptyMap()
@@ -391,6 +436,7 @@ class MessageAdapter(
         internal val linkMovement = LinkPressMovement()
         var quoteDelegateRect: android.graphics.Rect? = null
         var audioIconRes: Int = 0
+        var seekLook: SeekLook? = null
         var bubbleGravity: Int = -1
         var pillGravity: Int = -1
         var imageFrameBottomMargin: Int = -1

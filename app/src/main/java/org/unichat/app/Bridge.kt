@@ -842,6 +842,12 @@ object Bridge : BridgeListener {
     }
 
     private object TgTransport : Protocol {
+        override fun canReuseMedia(target: String, source: MessageRow): Boolean =
+            isTg(source.chatId) && source.msgType in NEEDS_LOCAL_FILE && baseMessageId(source.id).toLongOrNull() != null
+
+        override fun forwardMedia(target: String, msgId: String, source: MessageRow): String =
+            Tg.forwardCopy(target, source.chatId, baseMessageId(source.id))
+
         override fun sendText(
             chatId: String, msgId: String, text: String, quoted: MessageRow?,
             mentions: List<Mention>,

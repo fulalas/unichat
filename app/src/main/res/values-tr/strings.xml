@@ -37,6 +37,8 @@
     <string name="signal_captcha_checking">Captcha kontrol ediliyor…</string>
     <string name="signal_sending_code">Kod gönderiliyor…</string>
     <string name="signal_code_sent">Kod gönderildi.</string>
+    <string name="signal_call_code">Kodu aramayla gönder</string>
+    <string name="signal_code_calling">Kodla birlikte bir arama alacaksınız.</string>
     <string name="signal_registering">Kaydediliyor…</string>
     <string name="signal_registered">Signal kaydedildi</string>
     <string name="signal_pin_title">Signal kişilerini geri yükle</string>

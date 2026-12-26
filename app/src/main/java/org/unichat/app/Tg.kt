@@ -1241,6 +1241,15 @@ private const val UNREAD_REACTION_PAGE = 100
         return if (id != 0L) id.toString() else ""
     }
 
+    fun forwardCopy(chatId: String, fromChatId: String, msgId: String): String =
+        sendMessage(
+            chatId,
+            JSONObject().put("@type", "inputMessageForwarded")
+                .put("from_chat_id", chatIdOf(fromChatId))
+                .put("message_id", msgId.toLong())
+                .put("copy_options", JSONObject().put("@type", "messageCopyOptions").put("send_copy", true)),
+        )
+
     private fun formattedText(text: String, mentions: List<Mention> = emptyList()): JSONObject {
         val (plain, marks) = Markup.parse(text)
         val ft = JSONObject().put("@type", "formattedText").put("text", plain)

@@ -37,6 +37,8 @@
     <string name="signal_captcha_checking">Проверяем капчу…</string>
     <string name="signal_sending_code">Отправляем код…</string>
     <string name="signal_code_sent">Код отправлен.</string>
+    <string name="signal_call_code">Позвонить с кодом</string>
+    <string name="signal_code_calling">Вам позвонят и продиктуют код.</string>
     <string name="signal_registering">Регистрируем…</string>
     <string name="signal_registered">Signal зарегистрирован</string>
     <string name="signal_pin_title">Восстановить контакты Signal</string>

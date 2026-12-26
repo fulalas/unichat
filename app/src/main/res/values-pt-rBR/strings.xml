@@ -37,6 +37,8 @@
     <string name="signal_captcha_checking">Verificando o captcha…</string>
     <string name="signal_sending_code">Enviando o código…</string>
     <string name="signal_code_sent">Código enviado.</string>
+    <string name="signal_call_code">Ligar com o código</string>
+    <string name="signal_code_calling">Você vai receber uma ligação com o código.</string>
     <string name="signal_registering">Registrando…</string>
     <string name="signal_registered">Signal registrado</string>
     <string name="signal_pin_title">Restaurar contatos do Signal</string>

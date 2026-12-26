@@ -37,6 +37,8 @@
     <string name="signal_captcha_checking">正在验证…</string>
     <string name="signal_sending_code">正在发送验证码…</string>
     <string name="signal_code_sent">验证码已发送。</string>
+    <string name="signal_call_code">改为电话告知验证码</string>
+    <string name="signal_code_calling">你将接到告知验证码的电话。</string>
     <string name="signal_registering">正在注册…</string>
     <string name="signal_registered">Signal 已注册</string>
     <string name="signal_pin_title">恢复 Signal 联系人</string>

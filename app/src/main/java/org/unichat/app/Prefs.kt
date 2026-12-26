@@ -11,6 +11,7 @@ object Prefs {
     private const val KEY_TG_SELF = "tg_self_id"
     private const val KEY_COMPLETE = "hist_done_"
     private const val KEY_DRAFT = "draft_"
+    private const val KEY_REPLY = "reply_"
     private const val KEY_TG_SEND_PERMS = "tg_send_perms_"
     private const val KEY_PROTO_ENABLED = "proto_enabled_"
     private const val KEY_SG_DISCOVERABLE = "sg_discoverable"
@@ -50,7 +51,7 @@ object Prefs {
         val p = prefs(ctx)
         val e = p.edit()
         for (key in p.all.keys) {
-            for (prefix in arrayOf(KEY_COMPLETE, KEY_DRAFT, KEY_TG_SEND_PERMS)) {
+            for (prefix in arrayOf(KEY_COMPLETE, KEY_DRAFT, KEY_REPLY, KEY_TG_SEND_PERMS)) {
                 if (key.startsWith(prefix) && matches(key.removePrefix(prefix))) e.remove(key)
             }
         }
@@ -64,6 +65,15 @@ object Prefs {
         val e = prefs(ctx).edit()
         if (text.isBlank()) e.remove(KEY_DRAFT + chatId)
         else e.putString(KEY_DRAFT + chatId, text)
+        e.apply()
+    }
+
+    fun replyTo(ctx: Context, chatId: String): String =
+        prefs(ctx).getString(KEY_REPLY + chatId, "").orEmpty()
+
+    fun setReplyTo(ctx: Context, chatId: String, msgId: String) {
+        val e = prefs(ctx).edit()
+        if (msgId.isEmpty()) e.remove(KEY_REPLY + chatId) else e.putString(KEY_REPLY + chatId, msgId)
         e.apply()
     }
 

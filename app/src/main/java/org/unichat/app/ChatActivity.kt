@@ -420,6 +420,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             input.setSelection(input.text.length)
             if (draft.contains('@')) loadMembers()
         }
+        restoreReply()
         updateActionButton()
 
         Bridge.requestInitialHistory(chatId)
@@ -2603,12 +2604,25 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         }
     }
 
-    private fun startReply(msg: MessageRow) {
+    private fun restoreReply() {
+        val id = Prefs.replyTo(this, chatId).ifEmpty { return }
+        val chat = chatId
+        io.execute {
+            val msg = Bridge.db.messagesByIds(chat, listOf(id)).firstOrNull()
+            runOnUiThread {
+                if (isFinishing || chat != chatId || replyTarget != null || editTarget != null) return@runOnUiThread
+                if (msg == null) Prefs.setReplyTo(this, chat, "") else startReply(msg, focus = false)
+            }
+        }
+    }
+
+    private fun startReply(msg: MessageRow, focus: Boolean = true) {
         editTarget = null
         replyTarget = msg
+        Prefs.setReplyTo(this, chatId, msg.id)
         val preview = Bridge.quotedPreview(msg)
         contextBar.visibility = android.view.View.VISIBLE
-        focusComposer()
+        if (focus) focusComposer()
         if (msg.fromMe) {
             contextText.text = getString(R.string.replying_to, getString(R.string.you), preview)
             return
@@ -2629,6 +2643,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
 
     private fun startEdit(msg: MessageRow) {
         replyTarget = null
+        Prefs.setReplyTo(this, chatId, "")
         draftBeforeEdit = input.text.toString()
         editTarget = msg
         contextText.text = getString(R.string.editing_message)
@@ -2704,6 +2719,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
 
     private fun clearComposeContext() {
         draftBeforeEdit = null
+        if (replyTarget != null) Prefs.setReplyTo(this, chatId, "")
         replyTarget = null
         editTarget = null
         contextBar.visibility = android.view.View.GONE
