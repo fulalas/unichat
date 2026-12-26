@@ -317,10 +317,11 @@ object Signal : BridgeListener {
 
     fun sendAttachment(
         chatId: String, msgId: String, path: String, caption: String, mime: String,
-        voiceNote: Boolean = false, gif: Boolean = false,
+        voiceNote: Boolean = false, gif: Boolean = false, waveform: ByteArray = ByteArray(0), seconds: Int = 0,
     ): String = send(
         "chat_id" to chatId, "message_id" to msgId, "file_kind" to if (voiceNote) "voice" else "document",
         "file_path" to path, "text" to caption, "mime" to mime, "animated" to gif,
+        "waveform" to waveform, "duration_s" to seconds,
     )
 
     fun sendContact(chatId: String, msgId: String, name: String, numbers: List<String>): String =

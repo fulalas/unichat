@@ -114,6 +114,10 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     private val seekTimeout = Runnable { if (seekQuotedId != null) failSeek() }
 
     private var replyTarget: MessageRow? = null
+        set(value) {
+            field = value
+            Prefs.setReplyTo(this, chatId, value?.id.orEmpty())
+        }
     private var editTarget: MessageRow? = null
     private var previewProbe: Runnable? = null
 
@@ -186,21 +190,6 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             recordAmps.add(try { r.maxAmplitude } catch (e: Exception) { 0 })
             main.postDelayed(this, 100)
         }
-    }
-
-    private fun buildWaveform(samples: List<Int>): ByteArray {
-        if (samples.isEmpty()) return ByteArray(0)
-        val bars = 64
-        val peak = maxOf(samples.max(), 1)
-        val out = ByteArray(bars)
-        for (i in 0 until bars) {
-            val from = i * samples.size / bars
-            val to = maxOf(from + 1, (i + 1) * samples.size / bars).coerceAtMost(samples.size)
-            var m = 0
-            for (j in from until to) m = maxOf(m, samples[j])
-            out[i] = (kotlin.math.sqrt(m.toDouble() / peak) * 100).toInt().toByte()
-        }
-        return out
     }
 
     private val audioListener: () -> Unit = {
@@ -1952,7 +1941,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             val quoted = replyTarget
             clearComposeContext()
             Bridge.sendAudio(
-                chatId, file.absolutePath, duration, quoted, buildWaveform(recordAmps),
+                chatId, file.absolutePath, duration, quoted, Waveform.fromAmplitudes(recordAmps),
                 viewOnce = viewOnce && Bridge.viewOnceSupported(chatId, "audio"),
             )
             buzz()
@@ -2619,7 +2608,6 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     private fun startReply(msg: MessageRow, focus: Boolean = true) {
         editTarget = null
         replyTarget = msg
-        Prefs.setReplyTo(this, chatId, msg.id)
         val preview = Bridge.quotedPreview(msg)
         contextBar.visibility = android.view.View.VISIBLE
         if (focus) focusComposer()
@@ -2643,7 +2631,6 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
 
     private fun startEdit(msg: MessageRow) {
         replyTarget = null
-        Prefs.setReplyTo(this, chatId, "")
         draftBeforeEdit = input.text.toString()
         editTarget = msg
         contextText.text = getString(R.string.editing_message)
@@ -2719,7 +2706,6 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
 
     private fun clearComposeContext() {
         draftBeforeEdit = null
-        if (replyTarget != null) Prefs.setReplyTo(this, chatId, "")
         replyTarget = null
         editTarget = null
         contextBar.visibility = android.view.View.GONE

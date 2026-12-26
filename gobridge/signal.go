@@ -1414,6 +1414,7 @@ const sgMaxAttachmentBytes = 100 << 20
 
 func signalSendAttachment(
 	chatId string, msgId string, path string, caption string, mime string, voiceNote bool, gif bool,
+	waveform []byte, seconds int,
 ) string {
 	c, client, _ := sgActive()
 	if client == nil {
@@ -1447,6 +1448,15 @@ func signalSendAttachment(
 	if voiceNote {
 		flags := uint32(signalpb.AttachmentPointer_VOICE_MESSAGE)
 		ptr.Flags = &flags
+		if len(waveform) > 0 {
+			ptr.AudioWaveform = make([]byte, len(waveform))
+			for i, v := range waveform {
+				ptr.AudioWaveform[i] = byte(min(int(v), 100) * 255 / 100)
+			}
+		}
+		if seconds > 0 {
+			ptr.AudioDurationSeconds = proto.Float32(float32(seconds))
+		}
 	} else if gif {
 		flags := uint32(signalpb.AttachmentPointer_GIF)
 		ptr.Flags = &flags

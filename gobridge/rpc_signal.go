@@ -23,7 +23,8 @@ func sgSendKind(p sendParams) (any, error) {
 	case "":
 		id = signalSendTextQuoted(p.ChatID, p.MessageID, p.Text, p.Styles, qid, qtext, qsender, p.LinkPreview)
 	case "photo", "video", "voice", "document", "sticker":
-		id = signalSendAttachment(p.ChatID, p.MessageID, p.FilePath, p.Text, p.Mime, p.FileKind == "voice", p.Animated)
+		id = signalSendAttachment(p.ChatID, p.MessageID, p.FilePath, p.Text, p.Mime, p.FileKind == "voice", p.Animated,
+			p.Waveform, p.DurationS)
 	case "location":
 		id = signalSendLocation(p.ChatID, p.MessageID, p.Latitude, p.Longitude)
 	case "contact":

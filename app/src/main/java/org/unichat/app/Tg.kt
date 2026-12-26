@@ -1106,6 +1106,16 @@ private const val UNREAD_REACTION_PAGE = 100
         return true
     }
 
+    fun voiceWaveform(chatId: String, msgId: String): ByteArray? {
+        val mid = msgId.toLongOrNull() ?: return null
+        if (!ready) return null
+        val encoded = request(
+            JSONObject().put("@type", "getMessage").put("chat_id", chatIdOf(chatId)).put("message_id", mid),
+            timeoutMs = 3_000,
+        )?.optJSONObject("content")?.optJSONObject("voice_note")?.optString("waveform").orEmpty()
+        return if (encoded.isEmpty()) null else Waveform.fromTelegram(encoded).takeIf { it.isNotEmpty() }
+    }
+
     private fun startDownload(msg: MessageRow, storedFid: Int) {
         val mid = msg.id.toLongOrNull() ?: return failDownload(msg)
         val fresh = request(

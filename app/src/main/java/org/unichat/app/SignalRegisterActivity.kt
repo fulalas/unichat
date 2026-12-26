@@ -137,19 +137,16 @@ class SignalRegisterActivity : BaseActivity() {
         }
     }
 
-    private fun busy(working: Boolean, msgRes: Int) {
-        status.setText(msgRes)
+    private fun busy(working: Boolean, msgRes: Int) = busy(working, getString(msgRes))
+
+    private fun busy(working: Boolean, text: CharSequence) {
+        status.text = text
         sendCode.isEnabled = !working
         verify.isEnabled = !working
         callCode.isEnabled = !working
     }
 
-    private fun fail(code: String) {
-        sendCode.isEnabled = true
-        verify.isEnabled = true
-        callCode.isEnabled = true
-        status.text = Signal.errorText(this, code)
-    }
+    private fun fail(code: String) = busy(false, Signal.errorText(this, code))
 
 
     companion object {

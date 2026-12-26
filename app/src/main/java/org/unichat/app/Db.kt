@@ -217,7 +217,7 @@ fun reactionPreview(
     else ctx.getString(R.string.reacted_to, who, shown, quoted)
 }
 
-class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 53) {
+class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
 
     private val ctx: Context = context.applicationContext
 
@@ -646,6 +646,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 53) {
         }
         if (oldVersion < 53) {
             db.execSQL(CREATE_WAVEFORMS)
+        }
+        if (oldVersion < 54) {
+            db.execSQL("DELETE FROM waveforms")
         }
     }
 
@@ -1398,7 +1401,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 53) {
             }
             execSQL("DELETE FROM messages WHERE chat_id=? AND id=?", arrayOf(chatId, oldId))
             execSQL("DELETE FROM reactions WHERE chat_id=? AND msg_id=?", arrayOf(chatId, oldId))
-            for (t in listOf("polls", "poll_votes", "waveforms")) {
+            for (t in MESSAGE_SIDE_TABLES - "reactions" - "refetched") {
                 execSQL(
                     "UPDATE OR IGNORE $t SET msg_id=? WHERE chat_id=? AND msg_id=?",
                     arrayOf(newId, chatId, oldId)
@@ -1916,8 +1919,19 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 53) {
     fun closeGap(chatId: String) =
         writableDatabase.execSQL("DELETE FROM wa_gaps WHERE chat_id=?", arrayOf(chatId))
 
-    fun setWaveform(chatId: String, msgId: String, bars: ByteArray) = writableDatabase.execSQL(
-        "INSERT OR REPLACE INTO waveforms(chat_id, msg_id, bars) VALUES(?,?,?)", arrayOf<Any?>(chatId, msgId, bars)
+    fun setWaveform(chatId: String, msgId: String, bars: ByteArray): Boolean =
+        writableDatabase.compileStatement(
+            "INSERT INTO waveforms(chat_id, msg_id, bars) VALUES(?,?,?) " +
+                "ON CONFLICT(chat_id, msg_id) DO UPDATE SET bars=excluded.bars WHERE bars!=excluded.bars"
+        ).use { stmt ->
+            stmt.bindString(1, chatId)
+            stmt.bindString(2, msgId)
+            stmt.bindBlob(3, bars)
+            stmt.executeUpdateDelete() > 0
+        }
+
+    fun addWaveform(chatId: String, msgId: String, bars: ByteArray) = writableDatabase.execSQL(
+        "INSERT OR IGNORE INTO waveforms(chat_id, msg_id, bars) VALUES(?,?,?)", arrayOf<Any?>(chatId, msgId, bars)
     )
 
     fun waveform(chatId: String, msgId: String): ByteArray? = queryFirst(

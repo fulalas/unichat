@@ -403,7 +403,8 @@ object Bridge : BridgeListener {
             chatId: String, msgId: String, path: String, seconds: Int, quoted: MessageRow?,
             waveform: ByteArray, viewOnce: Boolean,
         ): String = Signal.sendAttachment(
-            chatId, msgId, path, "", mimeOfPath(path, "audio/aac"), voiceNote = true
+            chatId, msgId, path, "", mimeOfPath(path, "audio/aac"), voiceNote = true,
+            waveform = waveform, seconds = seconds,
         )
         override fun sendDocument(
             chatId: String, msgId: String, path: String, name: String, mime: String,
@@ -720,6 +721,7 @@ object Bridge : BridgeListener {
 
         override val gifAsVideo = true
 
+
         override fun canReuseMedia(target: String, source: MessageRow): Boolean =
             isWaId(source.chatId) && !isNewsletterId(target) && !isNewsletterId(source.chatId) &&
                 System.currentTimeMillis() / 1000 - source.timeSent < REUSE_MEDIA_MAX_AGE_S &&
@@ -843,7 +845,7 @@ object Bridge : BridgeListener {
 
     private object TgTransport : Protocol {
         override fun canReuseMedia(target: String, source: MessageRow): Boolean =
-            isTg(source.chatId) && source.msgType in NEEDS_LOCAL_FILE && baseMessageId(source.id).toLongOrNull() != null
+            isTg(source.chatId) && source.msgType != "poll" && baseMessageId(source.id).toLongOrNull() != null
 
         override fun forwardMedia(target: String, msgId: String, source: MessageRow): String =
             Tg.forwardCopy(target, source.chatId, baseMessageId(source.id))
@@ -1282,18 +1284,14 @@ object Bridge : BridgeListener {
         !msg.sendFailed && !msg.id.startsWith(LOCAL_ID) && albumParentId(msg.id) == null
 
     fun embeddedWaveform(msg: MessageRow): ByteArray? {
-        if (msg.fileId.isEmpty() || !isWaId(msg.chatId)) return null
+        if (isTg(msg.chatId)) return Tg.voiceWaveform(msg.chatId, msg.id)
+        if (msg.fileId.isEmpty()) return null
         val bars = mediaInfo(msg.fileId)?.optJSONArray("waveform") ?: return null
         return ByteArray(bars.length()) { bars.optInt(it).toByte() }.takeIf { it.isNotEmpty() }
     }
 
     fun storeWaveform(chatId: String, msgId: String, bars: ByteArray) {
-        db.setWaveform(chatId, msgId, bars)
-        Waveform.forget(chatId, msgId)
-    }
-
-    override fun onWaveform(chatId: String, msgId: String, bars: ByteArray) {
-        if (!wiping) storeWaveform(chatId, msgId, bars)
+        if (db.setWaveform(chatId, msgId, bars)) Waveform.forget(chatId, msgId)
     }
 
     override fun onMessageDeletedForMe(chatId: String, msgId: String) {
@@ -3226,7 +3224,7 @@ object Bridge : BridgeListener {
 
     private const val KEY_SEP = "\u0000"
 
-    private fun msgKey(chatId: String, msgId: String) = chatId + KEY_SEP + msgId
+    internal fun msgKey(chatId: String, msgId: String) = chatId + KEY_SEP + msgId
 
     private val stateClearers = ConcurrentHashMap<String, Runnable>()
 

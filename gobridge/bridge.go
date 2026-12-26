@@ -54,7 +54,6 @@ type eventListener interface {
 	OnContactsSynced()
 	OnMessage(chatId string, msgId string, senderId string, text string, fromMe bool, timeSent int64, isRead bool, msgType string, fileId string, fileSize int64, latitude float64, longitude float64, isHistory bool, isEdited bool, quotedId string, quotedText string, quotedType string, senderName string, isForwarded bool)
 	OnMessageDeleted(chatId string, msgId string)
-	OnWaveform(chatId string, msgId string, bars []byte)
 	OnMessageDeletedForMe(chatId string, msgId string)
 	OnReaction(chatId string, msgId string, senderId string, emoji string, reactedAt int64)
 	OnPoll(chatId string, msgId string, options []string, multi bool)
@@ -1346,11 +1345,15 @@ func encodeFileId(kind string, m proto.Message) string {
 // database (rows stored before file_size existed) is recoverable offline.
 func mediaInfo(handle string) obj {
 	if strings.HasPrefix(handle, sgIDPrefix) {
-		size := uint64(0)
-		if ptr, err := sgParseFileID(handle); err == nil {
-			size = uint64(ptr.GetSize())
+		ptr, err := sgParseFileID(handle)
+		if err != nil {
+			return obj{"size": 0}
 		}
-		return obj{"size": size}
+		var waveform []int
+		for _, b := range ptr.GetAudioWaveform() {
+			waveform = append(waveform, int(b)*100/255)
+		}
+		return obj{"size": ptr.GetSize(), "waveform": waveform}
 	}
 	kind, m := parseWaFileId(handle)
 	if m == nil {
@@ -3118,9 +3121,6 @@ func handleMessageFull(c *conn, messageInfo types.MessageInfo, msg *waE2E.Messag
 	timeSent := messageInfo.Timestamp
 	isRead := c.messageIsRead(chatId, fromMe, timeSent, isSyncRead, peerRead)
 
-	if len(content.waveform) > 0 {
-		c.listener.OnWaveform(chatId, messageInfo.ID, content.waveform)
-	}
 	c.listener.OnMessage(chatId, messageInfo.ID, senderId, content.text, fromMe, timeSent.Unix(),
 		isRead, content.msgType, content.fileId, content.fileSize, content.latitude, content.longitude,
 		isHistory, isEdited, content.quotedId, content.quotedText,
@@ -3209,7 +3209,6 @@ type msgContent struct {
 	pollOptions []string
 	pollMulti   bool
 	extraFileIds []string
-	waveform     []byte
 }
 
 
@@ -3448,7 +3447,6 @@ func getMessageContent(msg *waE2E.Message, ownSend bool) (msgContent, bool) {
 		m.text = formatDuration(int(aud.GetSeconds()))
 		m.msgType, m.fileId = "audio", encodeFileId("aud", aud)
 		m.fileSize = int64(aud.GetFileLength())
-		m.waveform = aud.GetWaveform()
 		return m, true
 	}
 	if doc := msg.GetDocumentMessage(); doc != nil {

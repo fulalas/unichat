@@ -209,7 +209,6 @@ class MessageAdapter(
                     }
                 )
         }
-        applyWaveform(holder, msg)
         val speedLabel = AudioPlayer.speedLabel
         if (holder.audioSpeed.text != speedLabel) holder.audioSpeed.text = speedLabel
         val duration = if (current) fmtSecs(AudioPlayer.positionMs) else msg.text
@@ -221,50 +220,12 @@ class MessageAdapter(
         }
     }
 
-    class SeekLook(
-        val drawable: android.graphics.drawable.Drawable?,
-        val tint: android.content.res.ColorStateList?,
-        val backTint: android.content.res.ColorStateList?,
-        val minHeight: Int,
-        val maxHeight: Int,
-    )
-
     private fun applyWaveform(holder: Holder, msg: MessageRow) {
-        val seek = holder.audioSeek
-        val look = holder.seekLook ?: SeekLook(
-            seek.progressDrawable, seek.progressTintList, seek.progressBackgroundTintList, seek.minHeight, seek.maxHeight,
-        ).also { holder.seekLook = it }
-        val bars = Waveform.cached(msg)
-        if (bars != null) {
-            if (seek.tag !== bars) showWaveform(seek, look, bars)
-            return
+        val key = Bridge.msgKey(msg.chatId, msg.id)
+        holder.waveKey = key
+        holder.wave.bars = Waveform.cached(msg) ?: ByteArray(0).also {
+            Waveform.load(msg) { bars -> if (holder.waveKey == key) holder.wave.bars = bars }
         }
-        restoreSeek(seek, look)
-        val key = msg.chatId + "/" + msg.id + "/" + msg.filePath
-        seek.tag = key
-        Waveform.load(msg) { if (seek.tag == key) showWaveform(seek, look, it) }
-    }
-
-    private fun showWaveform(seek: SeekBar, look: SeekLook, bars: ByteArray) {
-        val played = look.tint?.defaultColor ?: android.graphics.Color.GRAY
-        val rest = look.backTint?.defaultColor ?: android.graphics.Color.LTGRAY
-        val height = (28 * seek.resources.displayMetrics.density).toInt()
-        seek.progressTintList = null
-        seek.progressBackgroundTintList = null
-        seek.minHeight = height
-        seek.maxHeight = height
-        seek.progressDrawable = WaveformDrawable(bars, played, rest, seek.resources.displayMetrics.density)
-        seek.tag = bars
-    }
-
-    private fun restoreSeek(seek: SeekBar, look: SeekLook) {
-        seek.tag = null
-        if (seek.progressDrawable !is WaveformDrawable) return
-        seek.progressDrawable = look.drawable
-        seek.progressTintList = look.tint
-        seek.progressBackgroundTintList = look.backTint
-        seek.minHeight = look.minHeight
-        seek.maxHeight = look.maxHeight
     }
 
     private var quoteNames: Map<String, QuotedPreview> = emptyMap()
@@ -438,7 +399,19 @@ class MessageAdapter(
         internal val linkMovement = LinkPressMovement()
         var quoteDelegateRect: android.graphics.Rect? = null
         var audioIconRes: Int = 0
-        var seekLook: SeekLook? = null
+        var waveKey = ""
+        val wave = WaveformDrawable(
+            audioSeek.progressTintList?.defaultColor ?: android.graphics.Color.GRAY,
+            audioSeek.progressBackgroundTintList?.defaultColor ?: android.graphics.Color.LTGRAY,
+            view.resources.displayMetrics.density,
+        ).also {
+            audioSeek.progressTintList = null
+            audioSeek.progressBackgroundTintList = null
+            val height = (28 * view.resources.displayMetrics.density).toInt()
+            audioSeek.minHeight = height
+            audioSeek.maxHeight = height
+            audioSeek.progressDrawable = it
+        }
         var bubbleGravity: Int = -1
         var pillGravity: Int = -1
         var imageFrameBottomMargin: Int = -1
@@ -963,6 +936,7 @@ class MessageAdapter(
                 holder.audioRow.minimumWidth = holder.text.maxWidth
                 holder.audioSeek.isEnabled = msg.filePath.isNotEmpty()
                 maybeAutoDownload(msg)
+                applyWaveform(holder, msg)
                 applyAudioState(holder, msg)
             }
             "document", in VIDEO_TYPES -> {
