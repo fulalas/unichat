@@ -44,7 +44,7 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 )
 
-type EventListener interface {
+type eventListener interface {
 	OnStateChanged(state string)
 	OnQrCode(code string)
 	OnPairCode(code string)
@@ -54,12 +54,13 @@ type EventListener interface {
 	OnContactsSynced()
 	OnMessage(chatId string, msgId string, senderId string, text string, fromMe bool, timeSent int64, isRead bool, msgType string, fileId string, fileSize int64, latitude float64, longitude float64, isHistory bool, isEdited bool, quotedId string, quotedText string, quotedType string, senderName string, isForwarded bool)
 	OnMessageDeleted(chatId string, msgId string)
+	OnMessageDeletedForMe(chatId string, msgId string)
 	OnReaction(chatId string, msgId string, senderId string, emoji string, reactedAt int64)
-	OnPoll(chatId string, msgId string, options string, multi bool)
-	OnPollVote(chatId string, pollId string, voterId string, choices string, votedAt int64)
+	OnPoll(chatId string, msgId string, options []string, multi bool)
+	OnPollVote(chatId string, pollId string, voterId string, choices []string, votedAt int64)
 	OnPollClosed(chatId string, msgId string)
 	OnServerId(chatId string, msgId string, serverId int64)
-	OnReactionCounts(chatId string, msgId string, serverId int64, counts string)
+	OnReactionCounts(chatId string, msgId string, serverId int64, counts []reactionCount)
 	OnFileDownloaded(chatId string, msgId string, filePath string, status int)
 	OnDownloadProgress(chatId string, msgId string, done int64, total int64)
 	OnThumbnail(chatId string, msgId string, data []byte)
@@ -68,6 +69,10 @@ type EventListener interface {
 	OnChatReadSelf(chatId string, msgId string)
 	OnMessageSendFailed(chatId string, msgId string)
 	OnMute(chatId string, muted bool)
+	OnArchive(chatId string, archived bool)
+	OnChatAnchor(chatId string, msgId string, senderId string, fromMe bool, timestamp int64, live bool)
+	OnPin(chatId string, pinned bool)
+	OnStorageFlags(entries []storageFlag) []string
 	OnChatDeleted(chatId string, deleteMedia bool)
 	OnAvatarChanged(chatId string)
 	OnChatState(chatId string, userId string, state string)
@@ -93,7 +98,7 @@ type conn struct {
 	calls     atomic.Pointer[callSet]
 	container *sqlstore.Container
 	path      string
-	listener  EventListener
+	listener  eventListener
 	state     string
 	timeReads map[string]time.Time
 	statePending    []string
@@ -112,6 +117,8 @@ type conn struct {
 	contactsSyncing bool
 	newslettersFetched bool
 	newsletterRoles    map[string]types.NewsletterRole
+	bulkRequests map[string]bool
+	hsyncKick    chan struct{}
 }
 
 const mediaRetryTimeout = 60 * time.Second
@@ -271,10 +278,11 @@ func (l *bridgeLogger) Sub(mod string) waLog.Logger {
 	return &bridgeLogger{c: l.c, mod: l.mod + "/" + mod}
 }
 
-func Init(dataDir string, listener EventListener) int {
+func Init(dataDir string, sink EventSink) int {
 	c := &conn{
 		path:         dataDir,
-		listener:     listener,
+		listener:     jsonEvents{sink},
+		hsyncKick:    make(chan struct{}, 1),
 		state:        "disconnected",
 		timeReads:    make(map[string]time.Time),
 		mediaRetries: make(map[string]*pendingMediaRetry),
@@ -327,6 +335,7 @@ func Init(dataDir string, listener EventListener) int {
 		return -1
 	}
 	c.setClient(client)
+	go c.historyWorker()
 	go sweepPartialMedia(c)
 	return connId
 }
@@ -336,18 +345,20 @@ func newDeviceClient(connId int, c *conn, deviceStore *store.Device) *whatsmeow.
 	client := whatsmeow.NewClient(deviceStore, clientLog)
 	if client != nil {
 		client.AutomaticMessageRerequestFromPhone = true
+		client.ManualHistorySyncDownload = true
+		client.DisableManualHistorySyncReceipt = true
 		client.AddEventHandler(func(evt interface{}) { handleEvent(connId, c, evt) })
 		installCalls(c, client)
 	}
 	return client
 }
 
-func HasSession(connId int) bool {
+func hasSession(connId int) bool {
 	c := getConn(connId)
 	return c != nil && c.getClient().Store.ID != nil
 }
 
-func Connect(connId int) bool {
+func connect(connId int) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -361,7 +372,7 @@ func Connect(connId int) bool {
 	return true
 }
 
-func Disconnect(connId int) {
+func disconnect(connId int) {
 	c := getConn(connId)
 	if c == nil {
 		return
@@ -370,7 +381,7 @@ func Disconnect(connId int) {
 	c.setState("disconnected")
 }
 
-func StartLogin(connId int) bool {
+func startLogin(connId int) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -390,7 +401,7 @@ func StartLogin(connId int) bool {
 	return true
 }
 
-func StopLogin(connId int) {
+func stopLogin(connId int) {
 	c := getConn(connId)
 	if c == nil {
 		return
@@ -552,7 +563,7 @@ func sendPairCode(c *conn, phoneNumber string, round int) bool {
 	return true
 }
 
-func RequestPairCode(connId int, phoneNumber string) bool {
+func requestPairCode(connId int, phoneNumber string) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -573,7 +584,7 @@ func RequestPairCode(connId int, phoneNumber string) bool {
 	mx.Unlock()
 
 	if !c.getClient().IsConnected() || !c.isQrReady() {
-		StartLogin(c.id)
+		startLogin(c.id)
 		for i := 0; i < 150; i++ {
 			if c.isQrReady() && c.getClient().IsConnected() {
 				break
@@ -606,7 +617,7 @@ func pairErrorCode(err error) string {
 	}
 }
 
-func Logout(connId int) {
+func logout(connId int) {
 	c := getConn(connId)
 	if c == nil {
 		return
@@ -622,11 +633,11 @@ func Logout(connId int) {
 	ok := c.resetDevice()
 	c.setState("logged_out")
 	if !ok {
-		c.setState(StateStoreBroken)
+		c.setState(stateStoreBroken)
 	}
 }
 
-const StateStoreBroken = "store_broken"
+const stateStoreBroken = "store_broken"
 
 func (c *conn) resetDevice() bool {
 	ctx := context.TODO()
@@ -641,7 +652,9 @@ func (c *conn) resetDevice() bool {
 	c.historyChat = ""
 	c.historyActive = false
 	c.historyForExport = false
+	c.bulkRequests = nil
 	mx.Unlock()
+	os.RemoveAll(c.hsyncDir())
 	deviceStore, err := c.container.GetFirstDevice(ctx)
 	if err != nil {
 		c.log(LogError, fmt.Sprintf("dev store error after logout %v", err))
@@ -674,7 +687,7 @@ func requestContactsAsync(c *conn) {
 	}()
 }
 
-func GetSelfId(connId int) string {
+func getSelfId(connId int) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -703,7 +716,7 @@ func sendWithEcho(c *conn, chatJid types.JID, msgID string, message *waE2E.Messa
 	return resp.ID
 }
 
-func NewMessageId(connId int) string {
+func newMessageId(connId int) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -711,19 +724,19 @@ func NewMessageId(connId int) string {
 	return c.getClient().GenerateMessageID()
 }
 
-type Preview struct {
-	Url         string
-	Title       string
-	Description string
-	Thumbnail   []byte
-	Image       []byte
-	Width       int
-	Height      int
+type previewData struct {
+	Url         string `json:"url"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Thumbnail   []byte `json:"thumbnail"`
+	Image       []byte `json:"image"`
+	Width       int    `json:"width"`
+	Height      int    `json:"height"`
 }
 
-func (p *Preview) empty() bool { return p == nil || p.Url == "" }
+func (p *previewData) empty() bool { return p == nil || p.Url == "" }
 
-func (p *Preview) hasImage() bool {
+func (p *previewData) hasImage() bool {
 	return len(p.Image) > 0 && p.Width > 0 && p.Height > 0
 }
 
@@ -731,11 +744,8 @@ const linkThumbUploadTimeout = 10 * time.Second
 
 var linkThumbUploads sync.Map
 
-func SendTextMessage(connId int, chatId string, msgId string, text string, mentionedIds string, preview *Preview) string {
-	return SendTextReply(connId, chatId, msgId, text, "", "", "", mentionedIds, preview)
-}
 
-func buildTextMessage(c *conn, text string, ctxInfo *waE2E.ContextInfo, preview *Preview) *waE2E.Message {
+func buildTextMessage(c *conn, text string, ctxInfo *waE2E.ContextInfo, preview *previewData) *waE2E.Message {
 	if ctxInfo == nil && preview.empty() {
 		return &waE2E.Message{Conversation: proto.String(text)}
 	}
@@ -747,7 +757,7 @@ func buildTextMessage(c *conn, text string, ctxInfo *waE2E.ContextInfo, preview 
 	return &waE2E.Message{ExtendedTextMessage: extended}
 }
 
-func applyLinkPreview(c *conn, message *waE2E.ExtendedTextMessage, p *Preview) {
+func applyLinkPreview(c *conn, message *waE2E.ExtendedTextMessage, p *previewData) {
 	if p.empty() {
 		return
 	}
@@ -788,17 +798,7 @@ func applyLinkPreview(c *conn, message *waE2E.ExtendedTextMessage, p *Preview) {
 	message.ThumbnailHeight = proto.Uint32(uint32(p.Height))
 }
 
-func splitIds(ids string) []string {
-	out := []string{}
-	for _, id := range strings.Split(ids, ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
-func SendLocation(connId int, chatId string, msgId string, latitude float64, longitude float64) string {
+func sendLocation(connId int, chatId string, msgId string, latitude float64, longitude float64) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -815,7 +815,7 @@ func SendLocation(connId int, chatId string, msgId string, latitude float64, lon
 	return sendWithEcho(c, chatJid, msgId, &message, "send location")
 }
 
-func SendContactMessage(connId int, chatId string, msgId string, displayName string, vcard string) string {
+func sendContactMessage(connId int, chatId string, msgId string, displayName string, vcard string) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -832,7 +832,7 @@ func SendContactMessage(connId int, chatId string, msgId string, displayName str
 	return sendWithEcho(c, chatJid, msgId, &message, "send contact")
 }
 
-func SendTextReply(connId int, chatId string, msgId string, text string, quotedId string, quotedText string, quotedSender string, mentionedIds string, preview *Preview) string {
+func sendTextReply(connId int, chatId string, msgId string, text string, quotedId string, quotedText string, quotedSender string, mentions []string, preview *previewData) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -842,7 +842,7 @@ func SendTextReply(connId int, chatId string, msgId string, text string, quotedI
 		return ""
 	}
 	ctxInfo := buildQuoteContext(quotedId, quotedText, quotedSender)
-	if mentions := splitIds(mentionedIds); len(mentions) > 0 {
+	if len(mentions) > 0 {
 		if ctxInfo == nil {
 			ctxInfo = &waE2E.ContextInfo{}
 		}
@@ -855,7 +855,7 @@ func SendTextReply(connId int, chatId string, msgId string, text string, quotedI
 	return sendWithEcho(c, chatJid, msgId, buildTextMessage(c, text, ctxInfo, preview), what)
 }
 
-func SendReaction(connId int, chatId string, msgId string, msgSenderId string, msgFromMe bool, emoji string) bool {
+func sendReaction(connId int, chatId string, msgId string, msgSenderId string, msgFromMe bool, emoji string) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -885,49 +885,65 @@ func SendReaction(connId int, chatId string, msgId string, msgSenderId string, m
 	return true
 }
 
-func EditWindowSeconds() int64 {
+func editWindowSeconds() int64 {
 	return int64(whatsmeow.EditWindow / time.Second)
 }
 
-func mediaEditMessage(fileId string, caption string) *waE2E.Message {
+type waMediaProto interface {
+	proto.Message
+	whatsmeow.DownloadableMessage
+	GetFileLength() uint64
+	GetMimetype() string
+}
+
+func parseWaFileId(fileId string) (string, waMediaProto) {
 	kind, encoded, found := strings.Cut(fileId, ":")
 	if !found {
-		return nil
+		return "", nil
 	}
 	raw, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return nil
+		return "", nil
 	}
+	var m waMediaProto
 	switch kind {
 	case "img":
-		img := &waE2E.ImageMessage{}
-		if err := proto.Unmarshal(raw, img); err != nil {
-			return nil
+		m = &waE2E.ImageMessage{}
+	case "vid", "ptv":
+		m = &waE2E.VideoMessage{}
+	case "aud":
+		m = &waE2E.AudioMessage{}
+	case "doc":
+		m = &waE2E.DocumentMessage{}
+	case "stk":
+		m = &waE2E.StickerMessage{}
+	default:
+		return "", nil
+	}
+	if proto.Unmarshal(raw, m) != nil {
+		return "", nil
+	}
+	return kind, m
+}
+
+func mediaEditMessage(fileId string, caption string) *waE2E.Message {
+	_, m := parseWaFileId(fileId)
+	switch t := m.(type) {
+	case *waE2E.ImageMessage:
+		if !t.GetViewOnce() {
+			t.Caption = proto.String(caption)
+			return &waE2E.Message{ImageMessage: t}
 		}
-		if img.GetViewOnce() {
-			return nil
+	case *waE2E.VideoMessage:
+		if !t.GetViewOnce() {
+			t.Caption = proto.String(caption)
+			return &waE2E.Message{VideoMessage: t}
 		}
-		img.Caption = proto.String(caption)
-		return &waE2E.Message{ImageMessage: img}
-	case "vid":
-		vid := &waE2E.VideoMessage{}
-		if err := proto.Unmarshal(raw, vid); err != nil {
-			return nil
-		}
-		if vid.GetViewOnce() {
-			return nil
-		}
-		vid.Caption = proto.String(caption)
-		return &waE2E.Message{VideoMessage: vid}
 	}
 	return nil
 }
 
-func CanEditMedia(fileId string) bool {
-	return mediaEditMessage(fileId, "") != nil
-}
-
-func applyEditContext(c *conn, message *waE2E.Message, newText string, ctx *waE2E.ContextInfo, preview *Preview) *waE2E.Message {
+func applyEditContext(c *conn, message *waE2E.Message, newText string, ctx *waE2E.ContextInfo, preview *previewData) *waE2E.Message {
 	switch {
 	case message.GetImageMessage() != nil:
 		if ctx != nil {
@@ -943,12 +959,12 @@ func applyEditContext(c *conn, message *waE2E.Message, newText string, ctx *waE2
 	return message
 }
 
-func EditMessage(connId int, chatId string, msgId string, newText string, origTimeSent int64, fileId string, quotedId string, quotedText string, quotedSender string, mentionedIds string, preview *Preview) bool {
+func editMessage(connId int, chatId string, msgId string, newText string, origTimeSent int64, fileId string, quotedId string, quotedText string, quotedSender string, mentions []string, preview *previewData) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
 	}
-	if origTimeSent > 0 && time.Now().Unix()-origTimeSent > EditWindowSeconds() {
+	if origTimeSent > 0 && time.Now().Unix()-origTimeSent > editWindowSeconds() {
 		c.log(LogWarning, "edit rejected: outside the protocol edit window")
 		return false
 	}
@@ -966,7 +982,7 @@ func EditMessage(connId int, chatId string, msgId string, newText string, origTi
 		message = media
 	}
 	ctx := buildQuoteContext(quotedId, quotedText, quotedSender)
-	if mentions := splitIds(mentionedIds); len(mentions) > 0 {
+	if len(mentions) > 0 {
 		if ctx == nil {
 			ctx = &waE2E.ContextInfo{}
 		}
@@ -986,7 +1002,7 @@ func EditMessage(connId int, chatId string, msgId string, newText string, origTi
 	return true
 }
 
-func DeleteMessageForEveryone(connId int, chatId string, msgId string) bool {
+func deleteMessageForEveryone(connId int, chatId string, msgId string) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -1057,7 +1073,12 @@ func sendMedia(c *conn, chatId string, msgID string, filePath string, msgType st
 		return ""
 	}
 	message, ext := build(uploaded)
-	resp, err := client.SendMessage(context.Background(), chatJid, message,
+	return sendBuiltMedia(c, chatJid, msgID, msgType, message, ext, filePath)
+}
+
+func sendBuiltMedia(c *conn, chatJid types.JID, msgID string, msgType string,
+	message *waE2E.Message, ext string, filePath string) string {
+	resp, err := c.getClient().SendMessage(context.Background(), chatJid, message,
 		whatsmeow.SendRequestExtra{ID: msgID})
 	if err != nil {
 		c.log(LogWarning, fmt.Sprintf("send %s error %v", msgType, err))
@@ -1067,6 +1088,57 @@ func sendMedia(c *conn, chatId string, msgID string, filePath string, msgType st
 	echoSentMessage(c, chatJid, resp, message)
 	finishMediaSend(c, chatJid, resp.ID, ext, filePath)
 	return resp.ID
+}
+
+
+func forwardMediaMessage(fileId string, caption string) (*waE2E.Message, string) {
+	kind, m := parseWaFileId(fileId)
+	if m == nil || len(m.GetMediaKey()) != 32 {
+		return nil, ""
+	}
+	var text *string
+	if caption != "" {
+		text = proto.String(caption)
+	}
+	switch t := m.(type) {
+	case *waE2E.ImageMessage:
+		t.Caption = text
+		return &waE2E.Message{ImageMessage: t}, extFromMime(t.GetMimetype(), ".jpg")
+	case *waE2E.VideoMessage:
+		ext := extFromMime(t.GetMimetype(), ".mp4")
+		if kind == "ptv" {
+			return &waE2E.Message{PtvMessage: t}, ext
+		}
+		t.Caption = text
+		return &waE2E.Message{VideoMessage: t}, ext
+	case *waE2E.AudioMessage:
+		return &waE2E.Message{AudioMessage: t}, ".ogg"
+	case *waE2E.DocumentMessage:
+		return &waE2E.Message{DocumentMessage: t}, extFromFileName(t.GetFileName(), ".bin")
+	case *waE2E.StickerMessage:
+		return &waE2E.Message{StickerMessage: t}, extFromMime(t.GetMimetype(), ".webp")
+	}
+	return nil, ""
+}
+
+func forwardMedia(connId int, chatId string, msgId string, fileId string, caption string, localPath string) string {
+	c := getConn(connId)
+	if c == nil {
+		return ""
+	}
+	message, ext := forwardMediaMessage(fileId, caption)
+	if message == nil {
+		return ""
+	}
+	chatJid, err := types.ParseJID(chatId)
+	if err != nil {
+		c.log(LogWarning, fmt.Sprintf("jid error %v", err))
+		return ""
+	}
+	if msgId == "" {
+		msgId = c.getClient().GenerateMessageID()
+	}
+	return sendBuiltMedia(c, chatJid, msgId, "forward", message, ext, localPath)
 }
 
 func uploadFile(c *conn, client *whatsmeow.Client, msgId string, filePath string,
@@ -1102,7 +1174,7 @@ func wrapViewOnce(msg *waE2E.Message, extension bool) *waE2E.Message {
 	return &waE2E.Message{ViewOnceMessageV2: &waE2E.FutureProofMessage{Message: msg}}
 }
 
-func SendImageMessage(connId int, chatId string, msgId string, filePath string, caption string, quotedId string, quotedText string, quotedSender string, viewOnce bool) string {
+func sendImageMessage(connId int, chatId string, msgId string, filePath string, caption string, quotedId string, quotedText string, quotedSender string, viewOnce bool) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -1140,23 +1212,7 @@ func SendImageMessage(connId int, chatId string, msgId string, filePath string, 
 		})
 }
 
-func IsGifFileId(fileId string) bool {
-	kind, encoded, found := strings.Cut(fileId, ":")
-	if !found || kind != "vid" {
-		return false
-	}
-	raw, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return false
-	}
-	var m waE2E.VideoMessage
-	if err := proto.Unmarshal(raw, &m); err != nil {
-		return false
-	}
-	return m.GetGifPlayback()
-}
-
-func SendVideoMessage(connId int, chatId string, msgId string, filePath string, caption string, quotedId string, quotedText string, quotedSender string, viewOnce bool, gif bool) string {
+func sendVideoMessage(connId int, chatId string, msgId string, filePath string, caption string, quotedId string, quotedText string, quotedSender string, viewOnce bool, gif bool) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -1203,7 +1259,7 @@ func finishMediaSend(c *conn, chatJid types.JID, msgId string, ext string, srcPa
 	}
 }
 
-func SendAudioMessage(connId int, chatId string, msgId string, filePath string, durationSeconds int, quotedId string, quotedText string, quotedSender string, waveform []byte, viewOnce bool) string {
+func sendAudioMessage(connId int, chatId string, msgId string, filePath string, durationSeconds int, quotedId string, quotedText string, quotedSender string, waveform []byte, viewOnce bool) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -1236,7 +1292,7 @@ func SendAudioMessage(connId int, chatId string, msgId string, filePath string, 
 		})
 }
 
-func SendDocumentMessage(connId int, chatId string, msgId string, filePath string, fileName string, mimeType string, quotedId string, quotedText string, quotedSender string) string {
+func sendDocumentMessage(connId int, chatId string, msgId string, filePath string, fileName string, mimeType string, quotedId string, quotedText string, quotedSender string) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -1287,48 +1343,29 @@ func encodeFileId(kind string, m proto.Message) string {
 
 // The encoded file id carries the whole media proto, so a size missing from the
 // database (rows stored before file_size existed) is recoverable offline.
-func FileSize(fileId string) int64 {
-	if strings.HasPrefix(fileId, SgIDPrefix) {
-		ptr, err := sgParseFileID(fileId)
-		if err != nil {
-			return 0
+func mediaInfo(handle string) obj {
+	if strings.HasPrefix(handle, sgIDPrefix) {
+		size := uint64(0)
+		if ptr, err := sgParseFileID(handle); err == nil {
+			size = uint64(ptr.GetSize())
 		}
-		return int64(ptr.GetSize())
+		return obj{"size": size}
 	}
-	kind, encoded, found := strings.Cut(fileId, ":")
-	if !found {
-		return 0
+	kind, m := parseWaFileId(handle)
+	if m == nil {
+		return obj{"size": 0}
 	}
-	raw, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return 0
+	vid, isVid := m.(*waE2E.VideoMessage)
+	img, isImg := m.(*waE2E.ImageMessage)
+	return obj{
+		"size":        m.GetFileLength(),
+		"gif":         isVid && kind == "vid" && vid.GetGifPlayback(),
+		"editable":    (isImg && !img.GetViewOnce()) || (isVid && !vid.GetViewOnce()),
+		"forwardable": len(m.GetMediaKey()) == 32,
 	}
-	var m proto.Message
-	switch kind {
-	case "img":
-		m = &waE2E.ImageMessage{}
-	case "vid", "ptv":
-		m = &waE2E.VideoMessage{}
-	case "aud":
-		m = &waE2E.AudioMessage{}
-	case "doc":
-		m = &waE2E.DocumentMessage{}
-	case "stk":
-		m = &waE2E.StickerMessage{}
-	default:
-		return 0
-	}
-	if err := proto.Unmarshal(raw, m); err != nil {
-		return 0
-	}
-	sizer, ok := m.(interface{ GetFileLength() uint64 })
-	if !ok {
-		return 0
-	}
-	return int64(sizer.GetFileLength())
 }
 
-func DownloadFile(connId int, chatId string, msgId string, fileId string, fromMe bool, senderId string) string {
+func downloadFile(connId int, chatId string, msgId string, fileId string, fromMe bool, senderId string) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -1343,74 +1380,30 @@ func DownloadFile(connId int, chatId string, msgId string, fileId string, fromMe
 		return ""
 	}
 
-	kind, encoded, found := strings.Cut(fileId, ":")
-	if !found {
+	_, media := parseWaFileId(fileId)
+	if media == nil {
 		return fail("file id parse", nil)
 	}
-	raw, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return fail("file id decode", err)
-	}
-
-	var downloadable whatsmeow.DownloadableMessage
+	var downloadable whatsmeow.DownloadableMessage = media
 	var setDirectPath func(string)
 	ext := ""
-	var total int64
-	unmarshal := func(m proto.Message) bool {
-		if err := proto.Unmarshal(raw, m); err != nil {
-			fail("file id unmarshal", err)
-			return false
-		}
-		return true
-	}
-	switch kind {
-	case "img":
-		img := &waE2E.ImageMessage{}
-		if !unmarshal(img) {
-			return ""
-		}
-		downloadable = img
-		setDirectPath = func(p string) { img.DirectPath = proto.String(p) }
-		ext = extFromMime(img.GetMimetype(), ".jpg")
-		total = int64(img.GetFileLength())
-	case "stk":
-		stk := &waE2E.StickerMessage{}
-		if !unmarshal(stk) {
-			return ""
-		}
-		downloadable = stk
-		setDirectPath = func(p string) { stk.DirectPath = proto.String(p) }
-		ext = extFromMime(stk.GetMimetype(), ".webp")
-		total = int64(stk.GetFileLength())
-	case "aud":
-		aud := &waE2E.AudioMessage{}
-		if !unmarshal(aud) {
-			return ""
-		}
-		downloadable = aud
-		setDirectPath = func(p string) { aud.DirectPath = proto.String(p) }
+	total := int64(media.GetFileLength())
+	switch m := media.(type) {
+	case *waE2E.ImageMessage:
+		setDirectPath = func(p string) { m.DirectPath = proto.String(p) }
+		ext = extFromMime(m.GetMimetype(), ".jpg")
+	case *waE2E.StickerMessage:
+		setDirectPath = func(p string) { m.DirectPath = proto.String(p) }
+		ext = extFromMime(m.GetMimetype(), ".webp")
+	case *waE2E.AudioMessage:
+		setDirectPath = func(p string) { m.DirectPath = proto.String(p) }
 		ext = ".ogg"
-		total = int64(aud.GetFileLength())
-	case "vid", "ptv":
-		vid := &waE2E.VideoMessage{}
-		if !unmarshal(vid) {
-			return ""
-		}
-		downloadable = vid
-		setDirectPath = func(p string) { vid.DirectPath = proto.String(p) }
-		ext = extFromMime(vid.GetMimetype(), ".mp4")
-		total = int64(vid.GetFileLength())
-	case "doc":
-		doc := &waE2E.DocumentMessage{}
-		if !unmarshal(doc) {
-			return ""
-		}
-		downloadable = doc
-		setDirectPath = func(p string) { doc.DirectPath = proto.String(p) }
-		ext = extFromFileName(doc.GetFileName(), ".bin")
-		total = int64(doc.GetFileLength())
-	default:
-		return fail("file id kind "+kind, nil)
+	case *waE2E.VideoMessage:
+		setDirectPath = func(p string) { m.DirectPath = proto.String(p) }
+		ext = extFromMime(m.GetMimetype(), ".mp4")
+	case *waE2E.DocumentMessage:
+		setDirectPath = func(p string) { m.DirectPath = proto.String(p) }
+		ext = extFromFileName(m.GetFileName(), ".bin")
 	}
 
 	path, err := downloadToPath(c, chatId, msgId, downloadable, ext, total)
@@ -1605,6 +1598,9 @@ func safeName(s string, allowDot bool) string {
 }
 
 func copyToMedia(c *conn, msgId string, ext string, srcPath string) string {
+	if srcPath == "" {
+		return ""
+	}
 	path, err := mediaPath(c, msgId, ext)
 	if err != nil {
 		c.log(LogWarning, fmt.Sprintf("mkdir media error %v", err))
@@ -1637,7 +1633,7 @@ const progressStepBytes = 512 << 10
 
 type progressFile struct {
 	f        *os.File
-	listener EventListener
+	listener eventListener
 	chatId   string
 	msgId    string
 	total    int64
@@ -1670,7 +1666,7 @@ func (p *progressFile) Seek(offset int64, whence int) (int64, error) {
 // Signal reports progress over the encrypted stream, which is padded past the
 // plaintext size; rescale so the counts match the size the message advertises.
 type progressScaler struct {
-	listener EventListener
+	listener eventListener
 	chatId   string
 	msgId    string
 	size     int64
@@ -1729,7 +1725,7 @@ func downloadContext(chatId string, msgId string) (context.Context, func()) {
 	}
 }
 
-func CancelDownload(chatId string, msgId string) {
+func cancelDownload(chatId string, msgId string) {
 	key := chatId + "/" + msgId
 	mx.Lock()
 	entry := downloadCancels[key]
@@ -1754,7 +1750,7 @@ func (p *progressFile) WriteAt(b []byte, off int64) (int, error) { return p.f.Wr
 func (p *progressFile) Truncate(size int64) error                { return p.f.Truncate(size) }
 func (p *progressFile) Stat() (os.FileInfo, error)               { return p.f.Stat() }
 
-func RequestMessagesResend(connId int, chatId string, keys string) bool {
+func requestMessagesResend(connId int, chatId string, refs []msgRef) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -1768,12 +1764,12 @@ func RequestMessagesResend(connId int, chatId string, keys string) bool {
 		return false
 	}
 	var reqs []*waE2E.PeerDataOperationRequestMessage_PlaceholderMessageResendRequest
-	for _, line := range strings.Split(keys, "\n") {
-		senderId, msgId, ok := strings.Cut(line, "|")
-		if !ok || msgId == "" {
+	for _, ref := range refs {
+		msgId := ref.MessageID
+		senderJid, err := types.ParseJID(ref.SenderID)
+		if msgId == "" || err != nil || senderJid.IsEmpty() {
 			continue
 		}
-		senderJid, _ := types.ParseJID(senderId)
 		reqs = append(reqs, &waE2E.PeerDataOperationRequestMessage_PlaceholderMessageResendRequest{
 			MessageKey: client.BuildMessageKey(chatJid, senderJid, msgId),
 		})
@@ -1781,24 +1777,17 @@ func RequestMessagesResend(connId int, chatId string, keys string) bool {
 	if len(reqs) == 0 {
 		return false
 	}
-	msg := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
-		Type: waE2E.ProtocolMessage_PEER_DATA_OPERATION_REQUEST_MESSAGE.Enum(),
-		PeerDataOperationRequestMessage: &waE2E.PeerDataOperationRequestMessage{
-			PeerDataOperationRequestType:    waE2E.PeerDataOperationRequestType_PLACEHOLDER_MESSAGE_RESEND.Enum(),
-			PlaceholderMessageResendRequest: reqs,
-		},
-	}}
-	_, err = client.SendMessage(context.Background(), client.Store.ID.ToNonAD(), msg,
-		whatsmeow.SendRequestExtra{Peer: true})
-	if err != nil {
-		c.log(LogWarning, fmt.Sprintf("resend request error %v", err))
+	if !c.sendPeerRequest(&waE2E.PeerDataOperationRequestMessage{
+		PeerDataOperationRequestType:    waE2E.PeerDataOperationRequestType_PLACEHOLDER_MESSAGE_RESEND.Enum(),
+		PlaceholderMessageResendRequest: reqs,
+	}, "resend") {
 		return false
 	}
 	c.log(LogDebug, fmt.Sprintf("resend requested: chat=%s count=%d", chatId, len(reqs)))
 	return true
 }
 
-func RequestChatHistory(connId int, chatId string, oldestMsgId string, oldestTimeSent int64, oldestFromMe bool, count int, forExport bool) bool {
+func requestChatHistory(connId int, chatId string, oldestMsgId string, oldestTimeSent int64, oldestFromMe bool, count int, forExport bool) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -1836,21 +1825,21 @@ func RequestChatHistory(connId int, chatId string, oldestMsgId string, oldestTim
 	return true
 }
 
-func GetPrivacySettings(connId int) string {
+func getPrivacySettings(connId int) map[string]string {
 	c := getConn(connId)
 	if c == nil {
-		return ""
+		return nil
 	}
 	s, err := c.getClient().TryFetchPrivacySettings(context.TODO(), true)
 	if err != nil {
 		c.log(LogWarning, fmt.Sprintf("privacy fetch error %v", err))
-		return ""
+		return nil
 	}
-	return fmt.Sprintf("last=%s\nonline=%s\nprofile=%s\nstatus=%s\nreadreceipts=%s",
-		s.LastSeen, s.Online, s.Profile, s.Status, s.ReadReceipts)
+	return map[string]string{"last": string(s.LastSeen), "online": string(s.Online), "profile": string(s.Profile),
+		"status": string(s.Status), "readreceipts": string(s.ReadReceipts)}
 }
 
-func SetPrivacySetting(connId int, name string, value string) bool {
+func setPrivacySetting(connId int, name string, value string) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -1864,7 +1853,7 @@ func SetPrivacySetting(connId int, name string, value string) bool {
 	return true
 }
 
-func GetMyAbout(connId int) string {
+func getMyAbout(connId int) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -1882,7 +1871,7 @@ func GetMyAbout(connId int) string {
 	return infos[self].Status
 }
 
-func GetUserAbout(connId int, userId string) string {
+func getUserAbout(connId int, userId string) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -1899,18 +1888,18 @@ func GetUserAbout(connId int, userId string) string {
 	return infos[jid].Status
 }
 
-const ResolveNumberFailed = "failed"
+const resolveNumberFailed = "failed"
 
-func ResolveNumber(connId int, phone string) string {
+func resolveNumber(connId int, phone string) string {
 	c := getConn(connId)
 	if c == nil || phone == "" {
-		return ResolveNumberFailed
+		return resolveNumberFailed
 	}
 	client := c.getClient()
 	found, err := client.IsOnWhatsApp(context.TODO(), []string{phone})
 	if err != nil {
 		c.log(LogWarning, fmt.Sprintf("number lookup error %v", err))
-		return ResolveNumberFailed
+		return resolveNumberFailed
 	}
 	for _, r := range found {
 		if !r.IsIn {
@@ -1924,7 +1913,7 @@ func ResolveNumber(connId int, phone string) string {
 	return ""
 }
 
-func GetMyName(connId int) string {
+func getMyName(connId int) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -1932,7 +1921,7 @@ func GetMyName(connId int) string {
 	return c.getClient().Store.PushName
 }
 
-func SetMyName(connId int, name string) bool {
+func setMyName(connId int, name string) bool {
 	c := getConn(connId)
 	if c == nil || name == "" {
 		return false
@@ -1952,7 +1941,7 @@ func SetMyName(connId int, name string) bool {
 	return true
 }
 
-func SetAbout(connId int, text string) bool {
+func setAbout(connId int, text string) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -1971,7 +1960,7 @@ func SetAbout(connId int, text string) bool {
 	return true
 }
 
-func SetProfilePicture(connId int, jpegPath string) bool {
+func setProfilePicture(connId int, jpegPath string) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -2010,7 +1999,7 @@ func markReceipt(c *conn, chatId string, senderId string, msgId string, ts time.
 	}
 }
 
-func MarkRead(connId int, chatId string, senderId string, msgId string, timeSent int64) {
+func markRead(connId int, chatId string, senderId string, msgId string, timeSent int64) {
 	c := getConn(connId)
 	if c == nil {
 		return
@@ -2020,7 +2009,7 @@ func MarkRead(connId int, chatId string, senderId string, msgId string, timeSent
 	markReceipt(c, chatId, senderId, msgId, sent)
 }
 
-func MarkVoicePlayed(connId int, chatId string, senderId string, msgId string) {
+func markVoicePlayed(connId int, chatId string, senderId string, msgId string) {
 	c := getConn(connId)
 	if c == nil {
 		return
@@ -2028,7 +2017,7 @@ func MarkVoicePlayed(connId int, chatId string, senderId string, msgId string) {
 	markReceipt(c, chatId, senderId, msgId, time.Now(), types.ReceiptTypePlayed)
 }
 
-func SetOnline(connId int, online bool) {
+func setOnline(connId int, online bool) {
 	c := getConn(connId)
 	if c == nil {
 		return
@@ -2046,7 +2035,7 @@ func SetOnline(connId int, online bool) {
 	}
 }
 
-func SubscribePresence(connId int, userId string) {
+func subscribePresence(connId int, userId string) {
 	c := getConn(connId)
 	if c == nil {
 		return
@@ -2096,18 +2085,18 @@ func chatMuted(c *conn, chatId string) bool {
 	return false
 }
 
-func MutedChats(connId int, chatIds string) string {
+func mutedChats(connId int, chatIds []string) []string {
+	muted := []string{}
 	c := getConn(connId)
 	if c == nil {
-		return ""
+		return muted
 	}
-	var muted []string
-	for _, id := range strings.Split(chatIds, "\n") {
+	for _, id := range chatIds {
 		if id != "" && chatMuted(c, id) {
 			muted = append(muted, id)
 		}
 	}
-	return strings.Join(muted, "\n")
+	return muted
 }
 
 func appStateTarget(ctx context.Context, c *conn, jid types.JID) types.JID {
@@ -2119,7 +2108,7 @@ func appStateTarget(ctx context.Context, c *conn, jid types.JID) types.JID {
 	return jid
 }
 
-func SetMute(connId int, chatId string, muted bool) bool {
+func sendChatAppState(connId int, chatId string, label string, build func(target types.JID) appstate.PatchInfo) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -2129,52 +2118,113 @@ func SetMute(connId int, chatId string, muted bool) bool {
 		return false
 	}
 	ctx := context.TODO()
-	target := appStateTarget(ctx, c, jid)
-	if err := c.getClient().SendAppState(ctx, appstate.BuildMute(target, muted, 0)); err != nil {
-		c.log(LogWarning, fmt.Sprintf("set mute error %v", err))
+	if err := c.getClient().SendAppState(ctx, build(appStateTarget(ctx, c, jid))); err != nil {
+		c.log(LogWarning, fmt.Sprintf("%s error %v", label, err))
 		return false
 	}
 	return true
 }
 
-func DeleteChat(
-	connId int, chatId string, lastMsgId string, lastMsgFromMe bool, lastMsgSenderId string,
-	lastMsgTime int64, deleteMedia bool,
-) bool {
-	c := getConn(connId)
-	if c == nil {
-		return false
+func setMute(connId int, chatId string, muted bool) bool {
+	return sendChatAppState(connId, chatId, "set mute", func(target types.JID) appstate.PatchInfo {
+		return appstate.BuildMute(target, muted, 0)
+	})
+}
+
+func deleteChat(connId int, chatId string, last msgRef, deleteMedia bool) bool {
+	return sendChatAppState(connId, chatId, "delete chat", func(target types.JID) appstate.PatchInfo {
+		ts, key := lastMessageKey(target, last)
+		return appstate.BuildDeleteChat(target, ts, key, deleteMedia)
+	})
+}
+
+func lastMessageKey(target types.JID, last msgRef) (time.Time, *waCommon.MessageKey) {
+	if last.MessageID == "" {
+		return time.Time{}, nil
 	}
-	jid, err := types.ParseJID(chatId)
-	if err != nil {
-		return false
+	key := &waCommon.MessageKey{
+		RemoteJID: proto.String(target.String()),
+		FromMe:    proto.Bool(last.Outgoing),
+		ID:        proto.String(last.MessageID),
 	}
-	ctx := context.TODO()
-	target := appStateTarget(ctx, c, jid)
-	var key *waCommon.MessageKey
-	var ts time.Time
-	if lastMsgId != "" {
-		ts = time.Unix(lastMsgTime, 0)
-		key = &waCommon.MessageKey{
-			RemoteJID: proto.String(target.String()),
-			FromMe:    proto.Bool(lastMsgFromMe),
-			ID:        proto.String(lastMsgId),
+	if target.Server == types.GroupServer && last.SenderID != "" {
+		if sender, err := types.ParseJID(last.SenderID); err == nil {
+			key.Participant = proto.String(sender.String())
 		}
-		if target.Server == types.GroupServer && lastMsgSenderId != "" {
-			if sender, err := types.ParseJID(lastMsgSenderId); err == nil {
-				key.Participant = proto.String(sender.String())
+	}
+	return time.Unix(last.Timestamp, 0), key
+}
+
+func setArchived(connId int, chatId string, archived bool, last msgRef) bool {
+	return sendChatAppState(connId, chatId, "archive", func(target types.JID) appstate.PatchInfo {
+		ts, key := lastMessageKey(target, last)
+		return appstate.BuildArchive(target, archived, ts, key)
+	})
+}
+
+func (c *conn) keepChatsArchived(force bool) {
+	client := c.getClient()
+	if client == nil || client.Store.ID == nil {
+		return
+	}
+	user := client.Store.ID.User
+	marker := c.path + "/keep-archived-sent"
+	if done, err := os.ReadFile(marker); !force && err == nil && string(done) == user {
+		return
+	}
+	patch := appstate.PatchInfo{
+		Type: appstate.WAPatchRegularLow,
+		Mutations: []appstate.MutationInfo{{
+			Index:   []string{appstate.IndexSettingUnarchiveChats},
+			Version: 4,
+			Value: &waSyncAction.SyncActionValue{
+				UnarchiveChatsSetting: &waSyncAction.UnarchiveChatsSetting{UnarchiveChats: proto.Bool(false)},
+			},
+		}},
+	}
+	if err := client.SendAppState(context.TODO(), patch); err != nil {
+		c.log(LogWarning, fmt.Sprintf("keep chats archived error %v", err))
+		return
+	}
+	if err := os.WriteFile(marker, []byte(user), 0600); err != nil {
+		c.log(LogWarning, fmt.Sprintf("keep chats archived marker error %v", err))
+	}
+}
+
+func deleteMessagesForMe(connId int, chatId string, refs []msgRef) bool {
+	return sendChatAppState(connId, chatId, "delete for me", func(target types.JID) appstate.PatchInfo {
+		patch := appstate.PatchInfo{Type: appstate.WAPatchRegularHigh}
+		for _, m := range refs {
+			isFromMe, participant := "0", "0"
+			if m.Outgoing {
+				isFromMe = "1"
+			} else if target.Server == types.GroupServer {
+				if sender, err := types.ParseJID(m.SenderID); err == nil {
+					participant = sender.String()
+				}
 			}
+			patch.Mutations = append(patch.Mutations, appstate.MutationInfo{
+				Index:   []string{appstate.IndexDeleteMessageForMe, target.String(), m.MessageID, isFromMe, participant},
+				Version: 3,
+				Value: &waSyncAction.SyncActionValue{
+					DeleteMessageForMeAction: &waSyncAction.DeleteMessageForMeAction{
+						DeleteMedia:      proto.Bool(false),
+						MessageTimestamp: proto.Int64(m.Timestamp),
+					},
+				},
+			})
 		}
-	}
-	patch := appstate.BuildDeleteChat(target, ts, key, deleteMedia)
-	if err := c.getClient().SendAppState(ctx, patch); err != nil {
-		c.log(LogWarning, fmt.Sprintf("delete chat error %v", err))
-		return false
-	}
-	return true
+		return patch
+	})
 }
 
-func LeaveChat(connId int, chatId string) bool {
+func setPinned(connId int, chatId string, pinned bool) bool {
+	return sendChatAppState(connId, chatId, "pin", func(target types.JID) appstate.PatchInfo {
+		return appstate.BuildPin(target, pinned)
+	})
+}
+
+func leaveChat(connId int, chatId string) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -2329,7 +2379,7 @@ func requestNewsletters(c *conn) {
 	}
 }
 
-func NewsletterCanPost(connId int, chatId string) bool {
+func newsletterCanPost(connId int, chatId string) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -2340,7 +2390,7 @@ func NewsletterCanPost(connId int, chatId string) bool {
 	return role == types.NewsletterRoleOwner || role == types.NewsletterRoleAdmin
 }
 
-func ResolveChatId(connId int, chatId string) string {
+func resolveChatId(connId int, chatId string) string {
 	c := getConn(connId)
 	if c == nil {
 		return chatId
@@ -2352,11 +2402,11 @@ func ResolveChatId(connId int, chatId string) string {
 	return getChatId(c.getClient(), &jid, nil)
 }
 
-func GetAvatarPath(connId int, chatId string) string {
+func getAvatarPath(connId int, chatId string) string {
 	return fetchAvatar(connId, chatId, true)
 }
 
-func GetAvatarFullPath(connId int, chatId string) string {
+func getAvatarFullPath(connId int, chatId string) string {
 	return fetchAvatar(connId, chatId, false)
 }
 
@@ -2496,7 +2546,7 @@ func newsletterPicture(c *conn, jid types.JID, preview bool) []byte {
 
 const maxAvatarBytes = 8 << 20
 
-func GetCachedAvatarPath(connId int, chatId string) string {
+func getCachedAvatarPath(connId int, chatId string) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -2516,6 +2566,19 @@ func handleEvent(connId int, c *conn, rawEvt interface{}) {
 		c.newslettersFetched = false
 		mx.Unlock()
 		c.setState("connected")
+		go c.keepChatsArchived(false)
+		c.drainHistory()
+
+	case *events.DeleteForMe:
+		if evt.FromFullSync {
+			return
+		}
+		c.listener.OnMessageDeletedForMe(getChatId(c.getClient(), &evt.ChatJID, nil), evt.MessageID)
+
+	case *events.UnarchiveChatsSetting:
+		if evt.Action.GetUnarchiveChats() {
+			go c.keepChatsArchived(true)
+		}
 
 	case *events.Disconnected:
 		c.setState("disconnected")
@@ -2523,7 +2586,7 @@ func handleEvent(connId int, c *conn, rawEvt interface{}) {
 	case *events.LoggedOut:
 		c.setState("logged_out")
 		if !c.resetDevice() {
-			c.setState(StateStoreBroken)
+			c.setState(stateStoreBroken)
 		}
 
 	case *events.ClientOutdated:
@@ -2557,6 +2620,10 @@ func handleEvent(connId int, c *conn, rawEvt interface{}) {
 		requestContactsAsync(c)
 
 	case *events.Message:
+		if n := evt.Message.GetProtocolMessage().GetHistorySyncNotification(); n != nil && evt.Info.IsFromMe {
+			c.storeHistoryNotification(evt.Info.ID, n)
+			return
+		}
 		liftBotMetadata(evt.RawMessage)
 		handleMessageFull(c, evt.Info, evt.Message, false, false, false, evt.IsViewOnce, false)
 
@@ -2583,6 +2650,16 @@ func handleEvent(connId int, c *conn, rawEvt interface{}) {
 		chatId := getChatId(c.getClient(), &evt.JID, nil)
 		c.listener.OnMute(chatId, isMuteActive(evt.Action))
 
+	case *events.Archive:
+		c.listener.OnArchive(getChatId(c.getClient(), &evt.JID, nil), evt.Action.GetArchived())
+		c.emitAnchor(evt.JID, evt.Action.GetMessageRange(), !evt.FromFullSync)
+
+	case *events.MarkChatAsRead:
+		c.emitAnchor(evt.JID, evt.Action.GetMessageRange(), !evt.FromFullSync)
+
+	case *events.Pin:
+		c.listener.OnPin(getChatId(c.getClient(), &evt.JID, nil), evt.Action.GetPinned())
+
 	case *events.DeleteChat:
 		if !evt.FromFullSync {
 			c.listener.OnChatDeleted(getChatId(c.getClient(), &evt.JID, nil), evt.DeleteMedia)
@@ -2596,8 +2673,6 @@ func handleEvent(connId int, c *conn, rawEvt interface{}) {
 		}
 		c.listener.OnPresence(userId, !evt.Unavailable, lastSeen)
 
-	case *events.HistorySync:
-		handleHistorySync(c, evt)
 
 	case *events.MediaRetry:
 		handleMediaRetryEvent(c, evt)
@@ -2774,14 +2849,15 @@ func historyPage(msgs []*waHistorySync.HistorySyncMsg) (size int, oldestId strin
 	return
 }
 
-func handleHistorySync(c *conn, historySync *events.HistorySync) {
+func handleHistorySync(c *conn, historySync *events.HistorySync, bulk bool) {
 	client := c.getClient()
 	if client.Store.ID == nil {
 		return
 	}
 	selfJid := *client.Store.ID
 
-	onDemand := historySync.Data.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND
+	onDemand := bulk || historySync.Data.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND
+	answers := onDemand && !bulk
 
 	progress := int(historySync.Data.GetProgress())
 	c.listener.OnSyncProgress(progress)
@@ -2832,9 +2908,9 @@ func handleHistorySync(c *conn, historySync *events.HistorySync) {
 		})
 
 		convChatId := getChatId(client, &chatJid, nil)
-		forExport := onDemand && c.exportRouted(convChatId)
+		forExport := answers && c.exportRouted(convChatId)
 		answerRequest := func() {
-			if !onDemand {
+			if !answers {
 				return
 			}
 			answeredPending = true
@@ -2867,7 +2943,7 @@ func handleHistorySync(c *conn, historySync *events.HistorySync) {
 					p.info.IsFromMe, p.info.Timestamp.Unix(), content.msgType,
 					content.fileId, p.info.PushName, action == protoEdit)
 				for i, fileId := range content.extraFileIds {
-					c.listener.OnExportMessage(convChatId, fmt.Sprintf("%s-%d", id, i+1), senderId, "",
+					c.listener.OnExportMessage(convChatId, fmt.Sprintf("%s~%d", id, i+1), senderId, "",
 						p.info.IsFromMe, p.info.Timestamp.Unix(), content.msgType,
 						fileId, p.info.PushName, action == protoEdit)
 				}
@@ -2929,11 +3005,14 @@ func handleHistorySync(c *conn, historySync *events.HistorySync) {
 		if hasMessages && !onDemand {
 			c.listener.OnChat(convChatId, conversation.GetName(), int(conversation.GetUnreadCount()),
 				conversation.GetArchived(), lastMessageTime)
+			if conversation.GetPinned() > 0 {
+				c.listener.OnPin(convChatId, true)
+			}
 		}
 		answerRequest()
 	}
 
-	if onDemand && !answeredPending {
+	if answers && !answeredPending {
 		if chatId, forExport, ok := c.takePendingHistory(); ok {
 			c.log(LogDebug, fmt.Sprintf("on-demand page empty: chat=%s export=%v", chatId, forExport))
 			c.listener.OnChatHistoryDelivered(chatId, 0, forExport, "", 0, false)
@@ -3036,12 +3115,12 @@ func handleMessageFull(c *conn, messageInfo types.MessageInfo, msg *waE2E.Messag
 		isHistory, isEdited, content.quotedId, content.quotedText,
 		content.quotedType, messageInfo.PushName, content.forwarded)
 	for i, fileId := range content.extraFileIds {
-		c.listener.OnMessage(chatId, fmt.Sprintf("%s-%d", messageInfo.ID, i+1), senderId, "", fromMe,
+		c.listener.OnMessage(chatId, fmt.Sprintf("%s~%d", messageInfo.ID, i+1), senderId, "", fromMe,
 			timeSent.Unix(), isRead, content.msgType, fileId, 0, 0, 0,
 			isHistory, isEdited, "", "", "", messageInfo.PushName, content.forwarded)
 	}
 	if len(content.pollOptions) > 0 {
-		c.listener.OnPoll(chatId, messageInfo.ID, strings.Join(content.pollOptions, pollSep), content.pollMulti)
+		c.listener.OnPoll(chatId, messageInfo.ID, content.pollOptions, content.pollMulti)
 	}
 	if len(content.thumb) > 0 {
 		c.listener.OnThumbnail(chatId, messageInfo.ID, content.thumb)
@@ -3121,7 +3200,6 @@ type msgContent struct {
 	extraFileIds []string
 }
 
-const pollSep = "\x1e"
 
 func pollCreationOf(msg *waE2E.Message) *waE2E.PollCreationMessage {
 	for _, p := range []*waE2E.PollCreationMessage{
@@ -3136,12 +3214,12 @@ func pollCreationOf(msg *waE2E.Message) *waE2E.PollCreationMessage {
 	return nil
 }
 
-func pollHashes(hashes [][]byte) string {
+func pollHashes(hashes [][]byte) []string {
 	out := make([]string, 0, len(hashes))
 	for _, h := range hashes {
 		out = append(out, "h"+hex.EncodeToString(h))
 	}
-	return strings.Join(out, ",")
+	return out
 }
 
 func handlePollVote(c *conn, info types.MessageInfo, msg *waE2E.Message) {
@@ -3159,7 +3237,7 @@ func handlePollVote(c *conn, info types.MessageInfo, msg *waE2E.Message) {
 		pollHashes(vote.GetSelectedOptions()), info.Timestamp.Unix())
 }
 
-func SendPoll(connId int, chatId string, msgId string, question string, options string, multi bool) string {
+func sendPoll(connId int, chatId string, msgId string, question string, names []string, multi bool) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -3168,7 +3246,6 @@ func SendPoll(connId int, chatId string, msgId string, question string, options 
 	if err != nil {
 		return ""
 	}
-	names := strings.Split(options, pollSep)
 	selectable := 1
 	if multi {
 		selectable = 0
@@ -3176,7 +3253,7 @@ func SendPoll(connId int, chatId string, msgId string, question string, options 
 	return sendWithEcho(c, chatJid, msgId, c.getClient().BuildPollCreation(question, names, selectable), "send poll")
 }
 
-func VotePoll(connId int, chatId string, pollId string, pollSenderId string, pollFromMe bool, options string) bool {
+func votePoll(connId int, chatId string, pollId string, pollSenderId string, pollFromMe bool, names []string) bool {
 	c := getConn(connId)
 	if c == nil {
 		return false
@@ -3199,9 +3276,8 @@ func VotePoll(connId int, chatId string, pollId string, pollSenderId string, pol
 			IsGroup: chatJid.Server == types.GroupServer},
 		ID: pollId,
 	}
-	names := []string{}
-	if options != "" {
-		names = strings.Split(options, pollSep)
+	if names == nil {
+		names = []string{}
 	}
 	vote, err := client.BuildPollVote(context.TODO(), info, names)
 	if err != nil {
@@ -3238,34 +3314,33 @@ func extractQuote(ci *waE2E.ContextInfo) (id string, text string, msgType string
 }
 
 func contactText(name, vcard string) (text, waid string) {
-	phones := []string{}
-	seen := map[string]bool{}
+	var phones []string
 	for _, l := range strings.Split(vcard, "\n") {
 		l = strings.TrimRight(l, "\r")
 		u := strings.ToUpper(l)
 		if !strings.HasPrefix(u, "TEL") && !strings.Contains(u, ".TEL") {
 			continue
 		}
-		if waid == "" {
-			if i := strings.Index(l, "waid="); i >= 0 {
-				w := l[i+5:]
-				if j := strings.IndexAny(w, ";:"); j >= 0 {
-					w = w[:j]
-				}
-				waid = w
-			}
-		}
 		i := strings.LastIndex(l, ":")
 		if i < 0 {
 			continue
 		}
 		num := strings.TrimSpace(l[i+1:])
-		if num == "" || seen[num] {
-			continue
+		if j := strings.Index(l[:i], "waid="); j >= 0 {
+			w := l[j+5 : i]
+			if k := strings.IndexByte(w, ';'); k >= 0 {
+				w = w[:k]
+			}
+			if waid == "" {
+				waid = w
+			}
+			if w != "" {
+				num = "+" + w
+			}
 		}
-		seen[num] = true
 		phones = append(phones, num)
 	}
+	phones = contactNumbers(phones)
 	if name == "" {
 		if len(phones) == 0 {
 			return "", waid
@@ -3273,6 +3348,26 @@ func contactText(name, vcard string) (text, waid string) {
 		name = phones[0]
 	}
 	return strings.Join(append([]string{name}, phones...), "\n"), waid
+}
+
+func contactNumbers(numbers []string) []string {
+	out := make([]string, 0, len(numbers))
+	seen := map[string]bool{}
+	for _, n := range numbers {
+		n = strings.TrimSpace(n)
+		digits := strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, n)
+		if digits == "" || seen[digits] {
+			continue
+		}
+		seen[digits] = true
+		out = append(out, n)
+	}
+	return out
 }
 
 func fromContext(ci *waE2E.ContextInfo) msgContent {
@@ -3424,6 +3519,9 @@ func getMessageContent(msg *waE2E.Message, ownSend bool) (msgContent, bool) {
 			return m, true
 		}
 	}
+	if child := msg.GetAssociatedChildMessage().GetMessage(); child != nil {
+		return getMessageContent(child, ownSend)
+	}
 	if hasUnknownContent(msg) {
 		return msgContent{msgType: unsupportedType}, true
 	}
@@ -3440,6 +3538,8 @@ var metadataFields = map[protoreflect.Name]bool{
 	"stickerSyncRmrMessage": true, "secretEncryptedMessage": true, "albumMessage": true,
 	"messageHistoryBundle": true, "messageHistoryNotice": true, "groupRootKeyShare": true,
 	"rootSecretDistributeMessage": true, "call": true, "callLogMesssage": true, "bcallMessage": true,
+	"eventCoverImage": true, "associatedChildMessage": true, "statusAddYours": true,
+	"groupStatusMessage": true, "groupStatusMessageV2": true,
 }
 
 func hasUnknownContent(msg *waE2E.Message) bool {
@@ -3542,11 +3642,8 @@ func richResponseText(data []byte) string {
 		PassthroughPayload struct {
 			JarvisEnvelope string `json:"jarvis_envelope"`
 		} `json:"passthrough_payload"`
-		richresponse.RichResponse
 	}
-	if json.Unmarshal(data, &outer) != nil {
-		return ""
-	}
+	json.Unmarshal(data, &outer)
 	var env struct {
 		StreamEventRow struct {
 			DisplayText string `json:"display_text"`
@@ -3557,8 +3654,12 @@ func richResponseText(data []byte) string {
 			return text
 		}
 	}
+	var sections richresponse.RichResponse
+	if json.Unmarshal(data, &sections) != nil {
+		return ""
+	}
 	var parts []string
-	for _, s := range outer.Sections {
+	for _, s := range sections.Sections {
 		if s.Model == nil {
 			continue
 		}
@@ -3661,7 +3762,7 @@ func parseWebMessageInfo(selfJid types.JID, chatJid types.JID, webMsg *waWeb.Web
 	return &info
 }
 
-func SendStickerMessage(connId int, chatId string, msgId string, filePath string, width int, height int, animated bool, quotedId string, quotedText string, quotedSender string) string {
+func sendStickerMessage(connId int, chatId string, msgId string, filePath string, width int, height int, animated bool, quotedId string, quotedText string, quotedSender string) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""

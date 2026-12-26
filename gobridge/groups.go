@@ -2,7 +2,6 @@ package wmbridge
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -64,9 +63,9 @@ func participantChat(p types.GroupParticipant) types.JID {
 	return p.JID
 }
 
-func waUserJids(ids string) []types.JID {
+func waUserJids(ids []string) []types.JID {
 	out := []types.JID{}
-	for _, id := range splitIds(ids) {
+	for _, id := range ids {
 		jid, err := types.ParseJID(strings.Replace(id, "@c.us", "@s.whatsapp.net", 1))
 		if err == nil {
 			out = append(out, jid.ToNonAD())
@@ -90,10 +89,10 @@ func waGroupDo(connId int, chatId string, what string,
 	return true
 }
 
-func GetGroupDetails(connId int, chatId string) string {
+func getGroupDetails(connId int, chatId string) *groupJSON {
 	c, jid, ok := waGroup(connId, chatId)
 	if !ok {
-		return ""
+		return nil
 	}
 	ctx, cancel := groupCtx()
 	defer cancel()
@@ -103,7 +102,7 @@ func GetGroupDetails(connId int, chatId string) string {
 		if err != nil {
 			c.log(LogWarning, fmt.Sprintf("group details error %v", err))
 		}
-		return ""
+		return nil
 	}
 	out := groupJSON{
 		Name:        info.Name,
@@ -126,11 +125,10 @@ func GetGroupDetails(connId int, chatId string) string {
 		}
 		out.Members = append(out.Members, member)
 	}
-	data, _ := json.Marshal(out)
-	return string(data)
+	return &out
 }
 
-func CreateGroup(connId int, name string, members string) string {
+func createGroup(connId int, name string, members []string) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -148,10 +146,10 @@ func CreateGroup(connId int, name string, members string) string {
 	return strFromJid(info.JID)
 }
 
-func ChangeGroupMembers(connId int, chatId string, members string, action string) string {
+func changeGroupMembers(connId int, chatId string, members []string, action string) []string {
 	c, jid, ok := waGroup(connId, chatId)
 	if !ok {
-		return "error"
+		return nil
 	}
 	var change whatsmeow.ParticipantChange
 	switch action {
@@ -164,14 +162,14 @@ func ChangeGroupMembers(connId int, chatId string, members string, action string
 	case "demote":
 		change = whatsmeow.ParticipantChangeDemote
 	default:
-		return "error"
+		return nil
 	}
 	ctx, cancel := groupCtx()
 	defer cancel()
 	result, err := c.getClient().UpdateGroupParticipants(ctx, jid, waUserJids(members), change)
 	if err != nil {
 		c.log(LogWarning, fmt.Sprintf("group members %s error %v", action, err))
-		return "error"
+		return nil
 	}
 	failed := []string{}
 	for _, p := range result {
@@ -179,22 +177,22 @@ func ChangeGroupMembers(connId int, chatId string, members string, action string
 			failed = append(failed, strFromJid(participantChat(p)))
 		}
 	}
-	return strings.Join(failed, ",")
+	return failed
 }
 
-func SetGroupName(connId int, chatId string, name string) bool {
+func setGroupName(connId int, chatId string, name string) bool {
 	return waGroupDo(connId, chatId, "name", func(ctx context.Context, client *whatsmeow.Client, jid types.JID) error {
 		return client.SetGroupName(ctx, jid, name)
 	})
 }
 
-func SetGroupDescription(connId int, chatId string, description string) bool {
+func setGroupDescription(connId int, chatId string, description string) bool {
 	return waGroupDo(connId, chatId, "description", func(ctx context.Context, client *whatsmeow.Client, jid types.JID) error {
 		return client.SetGroupDescription(ctx, jid, description)
 	})
 }
 
-func SetGroupPhoto(connId int, chatId string, jpegPath string) bool {
+func setGroupPhoto(connId int, chatId string, jpegPath string) bool {
 	data, err := os.ReadFile(jpegPath)
 	if err != nil {
 		return false
@@ -214,7 +212,7 @@ func SetGroupPhoto(connId int, chatId string, jpegPath string) bool {
 	return true
 }
 
-func SetGroupFlag(connId int, chatId string, flag string, on bool) bool {
+func setGroupFlag(connId int, chatId string, flag string, on bool) bool {
 	return waGroupDo(connId, chatId, flag, func(ctx context.Context, client *whatsmeow.Client, jid types.JID) error {
 		switch flag {
 		case "announce":
@@ -226,7 +224,7 @@ func SetGroupFlag(connId int, chatId string, flag string, on bool) bool {
 	})
 }
 
-func GroupInviteLink(connId int, chatId string, reset bool) string {
+func groupInviteLink(connId int, chatId string, reset bool) string {
 	c, jid, ok := waGroup(connId, chatId)
 	if !ok {
 		return ""
@@ -252,21 +250,26 @@ func linkCode(link string) string {
 	return link
 }
 
-func GroupLinkPreview(connId int, link string) string {
+type groupLink struct {
+	Title   string `json:"title"`
+	Members int    `json:"members"`
+}
+
+func groupLinkPreview(connId int, link string) *groupLink {
 	c := getConn(connId)
 	if c == nil {
-		return ""
+		return nil
 	}
 	ctx, cancel := groupCtx()
 	defer cancel()
 	info, err := c.getClient().GetGroupInfoFromLink(ctx, linkCode(link))
 	if err != nil || info == nil {
-		return ""
+		return nil
 	}
-	return fmt.Sprintf("%s\n%d", info.Name, len(info.Participants))
+	return &groupLink{info.Name, len(info.Participants)}
 }
 
-func JoinGroupLink(connId int, link string) string {
+func joinGroupLink(connId int, link string) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -281,7 +284,7 @@ func JoinGroupLink(connId int, link string) string {
 	id := strFromJid(jid)
 	info, err := c.getClient().GetGroupInfo(ctx, jid)
 	if errors.Is(err, whatsmeow.ErrNotInGroup) || (err == nil && info != nil && !c.isMember(info)) {
-		return JoinRequested
+		return joinRequested
 	}
 	if err != nil || info == nil {
 		return id
@@ -291,7 +294,7 @@ func JoinGroupLink(connId int, link string) string {
 	return id
 }
 
-const JoinRequested = "requested"
+const joinRequested = "requested"
 
 func (c *conn) isMember(info *types.GroupInfo) bool {
 	for _, p := range info.Participants {

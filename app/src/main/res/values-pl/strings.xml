@@ -215,6 +215,12 @@
     <string name="mute_chat">Wycisz</string>
     <string name="unmute_chat">Włącz dźwięk</string>
     <string name="mute_not_synced">Wyciszenie nie zsynchronizowało się — na innych urządzeniach może nie zadziałać</string>
+    <string name="archived">Zarchiwizowane</string>
+    <string name="archive_chat">Archiwizuj</string>
+    <string name="unarchive_chat">Przywróć z archiwum</string>
+    <string name="pin_chat">Przypnij</string>
+    <string name="unpin_chat">Odepnij</string>
+    <string name="chat_change_not_synced">Nie udało się zsynchronizować zmiany — może nie działać na innych urządzeniach</string>
     <string name="delete_chat_title">Usunąć ten czat?</string>
     <string name="delete_chats_title">Usunąć %1$d czatów?</string>
     <string name="delete_chat_media">Usuń też pobrane multimedia</string>

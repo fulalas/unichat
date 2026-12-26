@@ -215,6 +215,12 @@
     <string name="mute_chat">Silenzia</string>
     <string name="unmute_chat">Togli il silenzioso</string>
     <string name="mute_not_synced">Il silenzioso non è stato sincronizzato — sugli altri dispositivi potrebbe non valere</string>
+    <string name="archived">Archiviate</string>
+    <string name="archive_chat">Archivia</string>
+    <string name="unarchive_chat">Rimuovi dall\'archivio</string>
+    <string name="pin_chat">Fissa</string>
+    <string name="unpin_chat">Sblocca</string>
+    <string name="chat_change_not_synced">Impossibile sincronizzare la modifica: potrebbe non valere sugli altri dispositivi</string>
     <string name="delete_chat_title">Eliminare questa chat?</string>
     <string name="delete_chats_title">Eliminare %1$d chat?</string>
     <string name="delete_chat_media">Elimina anche i media scaricati</string>

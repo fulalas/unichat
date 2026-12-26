@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import org.unichat.wmbridge.EventListener
+
 import org.unichat.wmbridge.Wmbridge
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
@@ -12,7 +12,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-object Bridge : EventListener {
+object Bridge : BridgeListener {
 
     interface UiListener {
         fun onChatsChanged() {}
@@ -38,6 +38,15 @@ object Bridge : EventListener {
     private const val TAG = "UniChat"
 
     @Volatile private var connId: Long = -1
+
+    private val wa get() = Rpc.wa(connId)
+
+    private fun waCall(method: String, vararg p: Pair<String, Any?>): Rpc.Reply =
+        if (connId < 0) Rpc.Reply(null, "offline", "") else Rpc.call(wa, method, Rpc.params(*p))
+
+    private fun waOk(method: String, vararg p: Pair<String, Any?>) = waCall(method, *p).ok
+
+    private fun mediaInfo(fileId: String) = Rpc.call(Rpc.SIGNAL, "media_info", Rpc.params("handle" to fileId)).obj
     @Volatile private var appContext: Context? = null
     @Volatile var activeChatId: String = ""
     @Volatile lateinit var db: Db
@@ -112,7 +121,7 @@ object Bridge : EventListener {
 
     private fun typeWaGifs(ctx: Context) {
         val gifs = db.waVideoFileIds()
-            .filter { Wmbridge.isGifFileId(it.third) }
+            .filter { mediaInfo(it.third)?.optBoolean("gif") == true }
             .map { it.first to it.second }
         db.setMsgTypes(gifs, "gif")
         Prefs.setWaGifsTyped(ctx)
@@ -218,7 +227,7 @@ object Bridge : EventListener {
         chainNextVoice(AudioPlayer.currentChatId, msgId)
     }
 
-    fun hasSession(): Boolean = connId >= 0 && Wmbridge.hasSession(connId)
+    fun hasSession(): Boolean = waCall("has_session").obj?.optBoolean("linked") == true
 
     fun hasAnySession(): Boolean = Accounts.ALL.any { it.isLinked() }
 
@@ -250,6 +259,9 @@ object Bridge : EventListener {
         ): String
         fun sendLocation(chatId: String, msgId: String, latitude: Double, longitude: Double): String
         fun sendContact(chatId: String, msgId: String, name: String, numbers: List<String>): String
+        val gifAsVideo: Boolean get() = false
+        fun canReuseMedia(target: String, source: MessageRow): Boolean = false
+        fun forwardMedia(target: String, msgId: String, source: MessageRow): String = ""
 
         fun newMessageId(): String
 
@@ -264,12 +276,14 @@ object Bridge : EventListener {
         val revokeWindowSeconds: Long
 
         fun deleteForEveryone(chatId: String, msgId: String)
-        fun deleteForMe(chatId: String, msgId: String)
+        fun deleteForMe(chatId: String, msgs: List<MessageRow>)
         fun deleteChat(chatId: String, deleteMedia: Boolean, recent: List<MessageRow>)
         fun leaveChat(chatId: String, done: (Boolean) -> Unit)
         fun react(msg: MessageRow, emoji: String)
 
         fun setMuted(chatId: String, muted: Boolean)
+        fun setArchived(chatId: String, archived: Boolean): Boolean = true
+        fun setPinned(chatId: String, pinned: Boolean): Boolean = true
         fun markChatRead(chatId: String)
         fun reportVisible(chatId: String, msgIds: List<String>) {}
         fun markVoicePlayed(msg: MessageRow)
@@ -281,7 +295,7 @@ object Bridge : EventListener {
         fun requestInitialHistory(chatId: String)
         fun requestHistoryPage(chatId: String)
         fun isHistoryExhausted(chatId: String): Boolean
-        fun seekMessage(chatId: String, target: String, from: MessageRow, maxPages: Int)
+        fun seekMessage(chatId: String, target: String, maxPages: Int)
         fun syncAllHistory(chatId: String): Boolean
         val canSyncAllHistory: Boolean get() = true
         fun syncAllProgress(chatId: String): Int
@@ -302,6 +316,7 @@ object Bridge : EventListener {
         fun searchMedia(chatId: String, msgId: String): String = ""
 
         fun reactionSenders(msg: MessageRow): List<Pair<String, String>>? = null
+        fun reactionChoices(msg: MessageRow): List<String>? = null
 
         fun viewOnceKinds(chatId: String): Set<String>
 
@@ -341,7 +356,8 @@ object Bridge : EventListener {
             ?: names[id]?.takeIf { it.isNotEmpty() }
             ?: if (isPhoneId(chatId)) phoneLabel(chatId) else chatId.substringBefore("@").removePrefix(Signal.PREFIX)
 
-    private fun parseGroup(json: String): GroupDetails? {
+    private fun parseGroup(reply: Rpc.Reply): GroupDetails? {
+        val json = reply.obj?.toString() ?: return null
         val names = db.contactNames()
         return Groups.parse(json) { chat, id -> memberName(names, chat, id) }
     }
@@ -420,11 +436,14 @@ object Bridge : EventListener {
 
         override fun canEditCaption(msg: MessageRow) =
             msg.id.toLongOrNull() != null
-        override val editWindowSeconds = Long.MAX_VALUE
-        override val revokeWindowSeconds = Long.MAX_VALUE
+        override val editWindowSeconds get() = Signal.windowSeconds
+        override val revokeWindowSeconds get() = Signal.windowSeconds
 
         override fun deleteForEveryone(chatId: String, msgId: String) = Signal.delete(chatId, msgId)
-        override fun deleteForMe(chatId: String, msgId: String) {}
+        override fun deleteForMe(chatId: String, msgs: List<MessageRow>) {
+            val synced = msgs.filter(::syncsDeleteForMe)
+            if (synced.isNotEmpty()) Signal.deleteForMe(chatId, synced)
+        }
 
         override fun deleteChat(chatId: String, deleteMedia: Boolean, recent: List<MessageRow>) =
             Signal.deleteChat(chatId, recent)
@@ -441,7 +460,7 @@ object Bridge : EventListener {
         override fun requestInitialHistory(chatId: String) {}
         override fun requestHistoryPage(chatId: String) {}
         override fun isHistoryExhausted(chatId: String) = true
-        override fun seekMessage(chatId: String, target: String, from: MessageRow, maxPages: Int) {}
+        override fun seekMessage(chatId: String, target: String, maxPages: Int) {}
         override fun syncAllHistory(chatId: String) = false
         override val canSyncAllHistory get() = false
         override fun syncAllProgress(chatId: String) = -1
@@ -459,9 +478,10 @@ object Bridge : EventListener {
         override fun exportProgress(chatId: String) = -1
 
         override fun startDownload(msg: MessageRow) = Signal.startDownload(msg)
-        override fun cancelDownload(msg: MessageRow) =
-            Wmbridge.cancelDownload(msg.chatId, msg.id)
-        override fun fileSize(msg: MessageRow): Long = Wmbridge.fileSize(msg.fileId)
+        override fun cancelDownload(msg: MessageRow) {
+            Signal.sg("cancel_download", "chat_id" to msg.chatId, "message_id" to msg.id)
+        }
+        override fun fileSize(msg: MessageRow): Long = mediaInfo(msg.fileId)?.optLong("size") ?: 0
         override fun avatarPath(chatId: String, big: Boolean, cachedOnly: Boolean) = ""
 
         override val consumesStagingInput = false
@@ -470,32 +490,41 @@ object Bridge : EventListener {
 
         override fun sendPoll(
             chatId: String, msgId: String, question: String, options: List<String>, multi: Boolean,
-        ): String = Wmbridge.signalSendPoll(chatId, msgId, question, options.joinToString(Poll.SEP), multi)
+        ): String = Signal.send(
+            "chat_id" to chatId, "message_id" to msgId, "file_kind" to "poll",
+            "poll" to Rpc.params("question" to question, "options" to options, "multiple" to multi),
+        )
 
         override fun votePoll(msg: MessageRow, poll: Poll, picked: Set<Int>, stamp: Long): Boolean =
-            Wmbridge.signalVotePoll(
-                msg.chatId, msg.id, if (msg.fromMe) Signal.selfId() else msg.senderId,
-                picked.sorted().joinToString(","), stamp,
-            )
+            Signal.sg(
+                "vote_poll", "chat_id" to msg.chatId, "message_id" to msg.id,
+                "sender_id" to if (msg.fromMe) Signal.selfId() else msg.senderId,
+                "choices" to picked.sorted(), "stamp" to stamp,
+            ).ok
 
         override fun voteStamp(msg: MessageRow): Long =
             db.pollVoteStamp(msg.chatId, msg.id, Signal.selfId()) + 1
 
         override fun canClosePoll(msg: MessageRow) = msg.fromMe
-        override fun closePoll(msg: MessageRow) = Wmbridge.signalEndPoll(msg.chatId, msg.id)
+        override fun closePoll(msg: MessageRow) =
+            Signal.sg("close_poll", "chat_id" to msg.chatId, "message_id" to msg.id).ok
 
-        override fun groupDetails(chatId: String) = parseGroup(Wmbridge.signalGroupDetails(chatId))
+        private fun sg(method: String, vararg p: Pair<String, Any?>) = Signal.sg(method, *p)
+
+        override fun groupDetails(chatId: String) = parseGroup(sg("group_info", "chat_id" to chatId))
         override fun createGroup(name: String, memberIds: List<String>) =
-            Wmbridge.signalCreateGroup(name, memberIds.joinToString(","))
+            sg("create_group", "name" to name, "user_ids" to memberIds).str("chat_id")
         override fun changeMembers(chatId: String, ids: List<String>, change: MemberChange) =
-            Groups.failedIds(Wmbridge.signalChangeGroupMembers(chatId, ids.joinToString(","), change.wire))
-        override fun setGroupName(chatId: String, name: String) = Wmbridge.signalSetGroupName(chatId, name)
+            Groups.failedIds(sg("change_members", "chat_id" to chatId, "user_ids" to ids, "change" to change.wire))
+        override fun setGroupName(chatId: String, name: String) =
+            sg("set_group_name", "chat_id" to chatId, "name" to name).ok
         override fun setGroupDescription(chatId: String, text: String) =
-            Wmbridge.signalSetGroupDescription(chatId, text)
+            sg("set_group_description", "chat_id" to chatId, "description" to text).ok
         override fun setGroupFlag(chatId: String, flag: GroupFlag, on: Boolean) =
-            Wmbridge.signalSetGroupFlag(chatId, flag.wire, on)
-        override fun inviteLink(chatId: String, reset: Boolean) = Wmbridge.signalGroupInviteLink(chatId, reset)
-        override fun disableInviteLink(chatId: String) = Wmbridge.signalDisableInviteLink(chatId)
+            sg("set_group_flag", "chat_id" to chatId, "flag" to flag.wire, "enabled" to on).ok
+        override fun inviteLink(chatId: String, reset: Boolean) =
+            sg("invite_link", "chat_id" to chatId, "reset" to reset).str("link")
+        override fun disableInviteLink(chatId: String) = sg("disable_invite_link", "chat_id" to chatId).ok
         override val inviteLinkOptional get() = true
         override fun canAddToGroup(id: String) = !Signal.isPniId(id)
     }
@@ -507,54 +536,50 @@ object Bridge : EventListener {
             mentions: List<Mention>,
         ): String {
             val (body, jids) = waMentionText(text, mentions)
-            val mentioned = jids.joinToString(",")
-            val preview = LinkPreview.outgoing(body)
-            if (quoted == null) {
-                return Wmbridge.sendTextMessage(connId, chatId, msgId, body, mentioned, preview)
-            }
-            return Wmbridge.sendTextReply(
-                connId, chatId, msgId, body, waId(quoted.id), quotedPreview(quoted), quoted.senderId,
-                mentioned, preview
+            return waSend(
+                chatId, msgId, "", quoted, "text" to body, "mentions" to jids,
+                "link_preview" to LinkPreview.outgoing(body),
             )
         }
+
+        private fun waSend(
+            chatId: String, msgId: String, kind: String, quoted: MessageRow?, vararg p: Pair<String, Any?>,
+        ): String = waCall(
+            "send", "chat_id" to chatId, "message_id" to msgId, "file_kind" to kind,
+            "quote" to Rpc.quote(quoteArgs(quoted)), *p,
+        ).str("message_id")
 
         override fun sendImage(
             chatId: String, msgId: String, path: String, caption: String, quoted: MessageRow?,
             viewOnce: Boolean,
         ): String {
-            val (qid, qtext, qsender) = quoteArgs(quoted)
-            return Wmbridge.sendImageMessage(
-                connId, chatId, msgId, path, caption, qid, qtext, qsender, viewOnce
-            )
+            return waSend(chatId, msgId, "photo", quoted, "file_path" to path, "text" to caption, "view_once" to viewOnce)
         }
 
         override fun sendVideo(
             chatId: String, msgId: String, path: String, caption: String, quoted: MessageRow?,
             viewOnce: Boolean,
         ): String {
-            val (qid, qtext, qsender) = quoteArgs(quoted)
-            return Wmbridge.sendVideoMessage(
-                connId, chatId, msgId, path, caption, qid, qtext, qsender, viewOnce, false
-            )
+            return waSend(chatId, msgId, "video", quoted, "file_path" to path, "text" to caption, "view_once" to viewOnce)
         }
 
         override fun sendGif(
             chatId: String, msgId: String, path: String, caption: String, quoted: MessageRow?,
         ): String {
-            val (qid, qtext, qsender) = quoteArgs(quoted)
-            return Wmbridge.sendVideoMessage(
-                connId, chatId, msgId, path, caption, qid, qtext, qsender, false, true
-            )
+            if (!GifVideo.isGif(path)) {
+                return waSend(chatId, msgId, "video", quoted, "file_path" to path, "text" to caption, "animated" to true)
+            }
+            val mp4 = gifAsVideo(path) ?: return sendImage(chatId, msgId, path, caption, quoted, false)
+            return try { sendGif(chatId, msgId, mp4, caption, quoted) } finally { java.io.File(mp4).delete() }
         }
 
         override fun sendAudio(
             chatId: String, msgId: String, path: String, seconds: Int, quoted: MessageRow?,
             waveform: ByteArray, viewOnce: Boolean,
         ): String {
-            val (qid, qtext, qsender) = quoteArgs(quoted)
-            return Wmbridge.sendAudioMessage(
-                connId, chatId, msgId, path, seconds.toLong(), qid, qtext, qsender, waveform,
-                viewOnce
+            return waSend(
+                chatId, msgId, "voice", quoted, "file_path" to path, "duration_s" to seconds,
+                "waveform" to waveform, "view_once" to viewOnce,
             )
         }
 
@@ -562,33 +587,29 @@ object Bridge : EventListener {
             chatId: String, msgId: String, path: String, name: String, mime: String,
             quoted: MessageRow?, caption: String,
         ): String {
-            val (qid, qtext, qsender) = quoteArgs(quoted)
-            return Wmbridge.sendDocumentMessage(
-                connId, chatId, msgId, path, name, mime, qid, qtext, qsender
-            )
+            return waSend(chatId, msgId, "document", quoted, "file_path" to path, "file_name" to name, "mime" to mime)
         }
 
         override fun sendLocation(
             chatId: String, msgId: String, latitude: Double, longitude: Double,
-        ): String = Wmbridge.sendLocation(connId, chatId, msgId, latitude, longitude)
+        ): String = waSend(chatId, msgId, "location", null, "latitude" to latitude, "longitude" to longitude)
 
         override fun sendContact(
             chatId: String, msgId: String, name: String, numbers: List<String>,
-        ): String = Wmbridge.sendContactMessage(
-            connId, chatId, msgId, name, PhoneBook.vcard(name, numbers)
+        ): String = waSend(
+            chatId, msgId, "contact", null, "contact_name" to name, "vcard" to PhoneBook.vcard(name, numbers),
         )
 
         override val connected get() = state != "disconnected"
 
         override fun newMessageId(): String =
-            if (connId < 0) "" else Wmbridge.newMessageId(connId)
+            waCall("new_message_id").str("message_id")
 
         override val ackOnSend = true
 
         override fun edit(msg: MessageRow, newText: String, mentions: List<Mention>): Boolean {
             val quoted = msg.quotedId.takeIf { it.isNotEmpty() }
                 ?.let { db.messagesByIds(msg.chatId, listOf(it)).firstOrNull() }
-            val (qid, qtext, qsender) = quoteArgs(quoted)
             val (body, jids) = waMentionText(newText, mentions)
             val byDigits = LinkedHashMap<String, String>()
             for (m in storedMentions(body) { db.contactName(it) != null }) {
@@ -596,69 +617,80 @@ object Bridge : EventListener {
             }
             for (id in jids) byDigits[id.substringBefore('@')] = id
             val preview = if (msg.fileId.isEmpty()) LinkPreview.outgoing(body) else null
-            return Wmbridge.editMessage(
-                connId, msg.chatId, waId(msg.id), body, msg.timeSent, msg.fileId,
-                qid, qtext, qsender, byDigits.values.joinToString(","), preview,
+            return waOk(
+                "edit", "chat_id" to msg.chatId, "message_id" to baseMessageId(msg.id), "text" to body,
+                "timestamp" to msg.timeSent, "handle" to msg.fileId, "quote" to Rpc.quote(quoteArgs(quoted)),
+                "mentions" to byDigits.values.toList(), "link_preview" to preview,
             )
         }
 
         override fun canEditCaption(msg: MessageRow) =
-            msg.fileId.isEmpty() || Wmbridge.canEditMedia(msg.fileId)
+            msg.fileId.isEmpty() || mediaInfo(msg.fileId)?.optBoolean("editable") == true
 
         override val editWindowSeconds: Long get() = waEditWindowSeconds
         override val revokeWindowSeconds: Long = 60L * 60 * 60
 
         override fun deleteForEveryone(chatId: String, msgId: String) {
-            if (!Wmbridge.deleteMessageForEveryone(connId, chatId, waId(msgId))) Log.w(TAG, "revoke failed")
+            if (!waOk("delete_for_everyone", "chat_id" to chatId, "messages" to listOf(Rpc.ref(msgId)))) {
+                Log.w(TAG, "revoke failed")
+            }
         }
 
-        override fun deleteForMe(chatId: String, msgId: String) {}
+        override fun deleteForMe(chatId: String, msgs: List<MessageRow>) {
+            val synced = msgs.filter(::syncsDeleteForMe)
+            if (synced.isNotEmpty()) waCall("delete_for_me", "chat_id" to chatId, "messages" to synced.map(Rpc::ref))
+        }
 
         override fun deleteChat(chatId: String, deleteMedia: Boolean, recent: List<MessageRow>) {
-            val last = recent.firstOrNull()
-            if (!Wmbridge.deleteChat(
-                    connId, chatId, last?.id?.let(::waId) ?: "", last?.fromMe ?: false,
-                    last?.senderId ?: "", last?.timeSent ?: 0L, deleteMedia
-                )
-            ) {
+            if (!waOk("delete_chat", "chat_id" to chatId, "messages" to recent.take(1).map(Rpc::ref), "delete_media" to deleteMedia)) {
                 Log.w(TAG, "delete chat failed")
                 toastUi(R.string.delete_chat_failed)
             }
         }
 
         override fun leaveChat(chatId: String, done: (Boolean) -> Unit) =
-            done(connId >= 0 && Wmbridge.leaveChat(connId, chatId))
+            done(waOk("leave_chat", "chat_id" to chatId))
 
         override fun react(msg: MessageRow, emoji: String) {
             if (isNewsletterId(msg.chatId)) {
                 var serverId = db.serverIdOf(msg.chatId, msg.id)
                 if (serverId == 0L) {
-                    Wmbridge.fetchNewsletterPage(connId, msg.chatId, 0, NEWSLETTER_REFRESH.toLong())
+                    waCall("channel_page", "chat_id" to msg.chatId, "before" to 0, "limit" to NEWSLETTER_REFRESH)
                     serverId = db.serverIdOf(msg.chatId, msg.id)
                 }
-                if (!Wmbridge.newsletterReact(connId, msg.chatId, serverId, emoji)) {
+                if (serverId == 0L || !waOk("react", "chat_id" to msg.chatId, "server_id" to serverId, "emoji" to emoji)) {
                     toastUi(R.string.channel_react_failed)
                 }
                 return
             }
-            if (!Wmbridge.sendReaction(connId, msg.chatId, waId(msg.id), msg.senderId, msg.fromMe, emoji)) {
+            if (!waOk(
+                    "react", "chat_id" to msg.chatId, "message_id" to baseMessageId(msg.id),
+                    "sender_id" to msg.senderId, "outgoing" to msg.fromMe, "emoji" to emoji,
+                )
+            ) {
                 Log.w(TAG, "reaction failed for chat ${msg.chatId}")
             }
         }
 
         override fun setMuted(chatId: String, muted: Boolean) = setMutedWa(chatId, muted)
 
+        override fun setArchived(chatId: String, archived: Boolean): Boolean {
+            val last = db.newestSentMessage(chatId)?.let { Rpc.ref(it) }
+            return waOk("set_archived", "chat_id" to chatId, "archived" to archived, "last" to last)
+        }
+
+        override fun setPinned(chatId: String, pinned: Boolean): Boolean =
+            waOk("set_pinned", "chat_id" to chatId, "pinned" to pinned)
+
         override fun markChatRead(chatId: String) = markChatReadWa(chatId)
 
         override fun markVoicePlayed(msg: MessageRow) {
-            Wmbridge.markVoicePlayed(connId, msg.chatId, msg.senderId, msg.id)
+            waCall("mark_listened", "chat_id" to msg.chatId, "message_id" to msg.id, "sender_id" to msg.senderId)
         }
 
         override fun subscribePresence(userId: String) {
-            executor.execute { Wmbridge.subscribePresence(connId, userId) }
+            executor.execute { waCall("watch_chats", "chat_ids" to listOf(userId)) }
         }
-
-        private val contactSweepDone = HashSet<String>()
 
         override fun openChat(chatId: String) = subscribeChannel(chatId)
 
@@ -669,7 +701,6 @@ object Bridge : EventListener {
             }
             executor.execute {
                 if (db.messageCount(chatId) < INITIAL_HISTORY_MIN) requestHistoryPageWa(chatId)
-                if (contactSweepDone.add(chatId)) requestResend(chatId, db.emptyContactSenders(chatId, 5))
             }
             refetchUnsupported(chatId)
         }
@@ -684,8 +715,26 @@ object Bridge : EventListener {
 
         override fun isHistoryExhausted(chatId: String): Boolean = chatId in historyExhausted
 
-        override fun seekMessage(chatId: String, target: String, from: MessageRow, maxPages: Int) =
-            seekMessageWa(chatId, target, from.id, from.timeSent, from.fromMe, maxPages)
+        override fun seekMessage(chatId: String, target: String, maxPages: Int) =
+            seekMessageWa(chatId, target, maxPages)
+
+        override val gifAsVideo = true
+
+        override fun canReuseMedia(target: String, source: MessageRow): Boolean =
+            isWaId(source.chatId) && !isNewsletterId(target) && !isNewsletterId(source.chatId) &&
+                System.currentTimeMillis() / 1000 - source.timeSent < REUSE_MEDIA_MAX_AGE_S &&
+                mediaInfo(source.fileId)?.optBoolean("forwardable") == true
+
+        override fun forwardMedia(target: String, msgId: String, source: MessageRow): String =
+            waCall(
+                "forward", "chat_id" to target, "message_id" to msgId,
+                "contents" to org.json.JSONArray().put(
+                    Rpc.params(
+                        "text" to source.text,
+                        "media" to Rpc.params("handle" to source.fileId, "local_path" to storedFile(source.chatId, source.id)),
+                    )
+                ),
+            ).str("message_id")
 
         override fun syncAllHistory(chatId: String): Boolean = syncAllHistoryWa(chatId)
 
@@ -698,10 +747,11 @@ object Bridge : EventListener {
         override fun exportProgress(chatId: String): Int =
             chatExport?.takeIf { it.chatId == chatId }?.collected?.size ?: -1
 
-        override fun cancelDownload(msg: MessageRow) =
-            Wmbridge.cancelDownload(msg.chatId, msg.id)
+        override fun cancelDownload(msg: MessageRow) {
+            waCall("cancel_download", "chat_id" to msg.chatId, "message_id" to msg.id)
+        }
 
-        override fun fileSize(msg: MessageRow): Long = Wmbridge.fileSize(msg.fileId)
+        override fun fileSize(msg: MessageRow): Long = mediaInfo(msg.fileId)?.optLong("size") ?: 0
 
         override fun startDownload(msg: MessageRow): Boolean {
             mediaExecutor.execute {
@@ -710,7 +760,10 @@ object Bridge : EventListener {
                     val (path, status) = db.fileState(msg.chatId, msg.id)
                     if (status >= 2 && path.isNotEmpty() && java.io.File(path).exists()) return@execute
                     db.setFileState(msg.chatId, msg.id, "", 1)
-                    Wmbridge.downloadFile(connId, msg.chatId, msg.id, msg.fileId, msg.fromMe, msg.senderId)
+                    waCall(
+                        "download", "chat_id" to msg.chatId, "message_id" to msg.id,
+                        "media" to Rpc.params("handle" to msg.fileId), "outgoing" to msg.fromMe, "sender_id" to msg.senderId,
+                    )
                     dispatched = true
                 } finally {
                     if (!dispatched) downloading.remove(msg.chatId + "/" + msg.id)
@@ -719,12 +772,8 @@ object Bridge : EventListener {
             return true
         }
 
-        override fun avatarPath(chatId: String, big: Boolean, cachedOnly: Boolean): String = when {
-            connId < 0 -> ""
-            cachedOnly -> Wmbridge.getCachedAvatarPath(connId, chatId)
-            big -> Wmbridge.getAvatarFullPath(connId, chatId)
-            else -> Wmbridge.getAvatarPath(connId, chatId)
-        }
+        override fun avatarPath(chatId: String, big: Boolean, cachedOnly: Boolean): String =
+            waCall("contact_avatar", "user_id" to chatId, "cached" to cachedOnly, "full" to big).str("path")
 
         override val consumesStagingInput: Boolean = true
 
@@ -732,63 +781,62 @@ object Bridge : EventListener {
 
 
         override fun canPost(chatId: String): Boolean =
-            !isNewsletterId(chatId) || (connId >= 0 && Wmbridge.newsletterCanPost(connId, chatId))
+            !isNewsletterId(chatId) || waCall("channel_can_post", "chat_id" to chatId).obj?.optBoolean("can_post") == true
 
         override fun sendPoll(
             chatId: String, msgId: String, question: String, options: List<String>, multi: Boolean,
-        ): String = Wmbridge.sendPoll(connId, chatId, msgId, question, options.joinToString(Poll.SEP), multi)
+        ): String = waSend(
+            chatId, msgId, "poll", null,
+            "poll" to Rpc.params("question" to question, "options" to options, "multiple" to multi),
+        )
 
         override fun sendSticker(chatId: String, msgId: String, path: String, quoted: MessageRow?): String {
-            val (qid, qtext, qsender) = quoteArgs(quoted)
             val shape = Stickers.shape(path)
-            return Wmbridge.sendStickerMessage(
-                connId, chatId, msgId, path, shape.width.toLong(), shape.height.toLong(), shape.animated,
-                qid, qtext, qsender,
+            return waSend(
+                chatId, msgId, "sticker", quoted, "file_path" to path, "width" to shape.width,
+                "height" to shape.height, "animated" to shape.animated,
             )
         }
 
         override fun groupDetails(chatId: String) =
-            if (connId < 0) null else parseGroup(Wmbridge.getGroupDetails(connId, chatId))
+            parseGroup(waCall("group_info", "chat_id" to chatId))
         override fun createGroup(name: String, memberIds: List<String>) =
-            if (connId < 0) "" else Wmbridge.createGroup(connId, name, memberIds.joinToString(","))
+            waCall("create_group", "name" to name, "user_ids" to memberIds).str("chat_id")
         override fun changeMembers(chatId: String, ids: List<String>, change: MemberChange) =
-            if (connId < 0) null
-            else Groups.failedIds(Wmbridge.changeGroupMembers(connId, chatId, ids.joinToString(","), change.wire))
+            Groups.failedIds(waCall("change_members", "chat_id" to chatId, "user_ids" to ids, "change" to change.wire))
         override fun setGroupName(chatId: String, name: String) =
-            connId >= 0 && Wmbridge.setGroupName(connId, chatId, name)
+            waOk("set_group_name", "chat_id" to chatId, "name" to name)
         override fun setGroupDescription(chatId: String, text: String) =
-            connId >= 0 && Wmbridge.setGroupDescription(connId, chatId, text)
+            waOk("set_group_description", "chat_id" to chatId, "description" to text)
         override fun setGroupPhoto(chatId: String, jpegPath: String) =
-            connId >= 0 && Wmbridge.setGroupPhoto(connId, chatId, jpegPath)
+            waOk("set_group_photo", "chat_id" to chatId, "path" to jpegPath)
         override fun setGroupFlag(chatId: String, flag: GroupFlag, on: Boolean) =
-            connId >= 0 && Wmbridge.setGroupFlag(connId, chatId, flag.wire, on)
+            waOk("set_group_flag", "chat_id" to chatId, "flag" to flag.wire, "enabled" to on)
         override fun inviteLink(chatId: String, reset: Boolean) =
-            if (connId < 0) "" else Wmbridge.groupInviteLink(connId, chatId, reset)
-        override fun linkPreview(link: String) = when {
-            connId < 0 -> null
-            link.contains("/channel/") -> Groups.linkInfo(Wmbridge.channelLinkPreview(connId, link))
-            else -> Groups.linkInfo(Wmbridge.groupLinkPreview(connId, link))
-        }
-        override fun joinByLink(link: String) = when {
-            connId < 0 -> JoinResult.Failed
-            link.contains("/channel/") -> JoinResult.of(Wmbridge.followChannelLink(connId, link))
-            else -> Wmbridge.joinGroupLink(connId, link).let {
-                if (it == Wmbridge.JoinRequested) JoinResult.Requested else JoinResult.of(it)
+            waCall("invite_link", "chat_id" to chatId, "reset" to reset).str("link")
+        override fun linkPreview(link: String) =
+            Groups.linkInfo(waCall("link_preview", "link" to link))
+        override fun joinByLink(link: String): JoinResult {
+            val reply = waCall("join_link", "link" to link)
+            return when {
+                !reply.ok -> JoinResult.Failed
+                reply.obj == null -> JoinResult.Requested
+                else -> JoinResult.of(reply.str("chat_id"))
             }
         }
         override val groupPhotoSupported get() = true
         override fun canAddToGroup(id: String) = isPhoneId(id)
 
         override fun votePoll(msg: MessageRow, poll: Poll, picked: Set<Int>, stamp: Long): Boolean =
-            connId >= 0 && Wmbridge.votePoll(
-                connId, msg.chatId, msg.id, msg.senderId, msg.fromMe,
-                picked.sorted().joinToString(Poll.SEP) { poll.options[it] },
+            waOk(
+                "vote_poll", "chat_id" to msg.chatId, "message_id" to msg.id, "sender_id" to msg.senderId,
+                "outgoing" to msg.fromMe, "options" to picked.sorted().map { poll.options[it] },
             )
 
         override fun peerInfo(chatId: String): PeerInfo {
             val phone = if (isPhoneId(chatId)) phoneLabel(chatId)
                 else db.contactPhone(chatId).takeIf { it.isNotEmpty() }?.let { "+$it" }.orEmpty()
-            val about = if (connId < 0) "" else Wmbridge.getUserAbout(connId, chatId)
+            val about = waCall("person", "user_id" to chatId).str("about")
             return PeerInfo(phone, "", about)
         }
     }
@@ -845,8 +893,8 @@ object Bridge : EventListener {
         override fun deleteForEveryone(chatId: String, msgId: String) =
             Tg.deleteMessages(chatId, listOf(msgId), revoke = true)
 
-        override fun deleteForMe(chatId: String, msgId: String) =
-            Tg.deleteMessages(chatId, listOf(msgId), revoke = false)
+        override fun deleteForMe(chatId: String, msgs: List<MessageRow>) =
+            Tg.deleteMessages(chatId, msgs.map { it.id }, revoke = false)
 
         override fun deleteChat(chatId: String, deleteMedia: Boolean, recent: List<MessageRow>) {
             Tg.deleteChatAsync(chatId)
@@ -859,6 +907,8 @@ object Bridge : EventListener {
         }
 
         override fun setMuted(chatId: String, muted: Boolean) = Tg.setMuted(chatId, muted)
+        override fun setArchived(chatId: String, archived: Boolean) = Tg.setArchived(chatId, archived)
+        override fun setPinned(chatId: String, pinned: Boolean) = Tg.setPinned(chatId, pinned)
         override fun markChatRead(chatId: String) = Tg.markChatRead(chatId)
         override fun reportVisible(chatId: String, msgIds: List<String>) =
             Tg.reportVisible(chatId, msgIds)
@@ -870,8 +920,8 @@ object Bridge : EventListener {
         override fun requestHistoryPage(chatId: String) = Tg.requestHistoryPage(chatId)
         override fun isHistoryExhausted(chatId: String): Boolean = Tg.isHistoryExhausted(chatId)
 
-        override fun seekMessage(chatId: String, target: String, from: MessageRow, maxPages: Int) =
-            Tg.seekMessage(chatId, target, from.id, maxPages)
+        override fun seekMessage(chatId: String, target: String, maxPages: Int) =
+            Tg.seekMessage(chatId, target, maxPages)
 
         override fun syncAllHistory(chatId: String): Boolean = Tg.syncAllHistory(chatId)
         override fun syncAllProgress(chatId: String): Int = Tg.syncAllProgress(chatId)
@@ -899,6 +949,7 @@ object Bridge : EventListener {
         override fun searchMedia(chatId: String, msgId: String) = Tg.downloadNow(chatId, msgId)
 
         override fun reactionSenders(msg: MessageRow) = Tg.reactionSenders(msg.chatId, msg.id)
+        override fun reactionChoices(msg: MessageRow) = Tg.reactionChoices(msg.chatId, msg.id)
 
         override fun viewOnceKinds(chatId: String): Set<String> =
             if (isGroupId(chatId) || isTgSelfChat(chatId)) emptySet() else TG_VIEW_ONCE
@@ -952,33 +1003,35 @@ object Bridge : EventListener {
     fun selfId(): String {
         selfIdMemo.let { if (it.isNotEmpty()) return it }
         if (connId < 0) return ""
-        return Wmbridge.getSelfId(connId).also { selfIdMemo = it }
+        return waCall("self_id").str("user_id").also { selfIdMemo = it }
     }
 
     fun disconnect() = executor.execute {
-        if (connId >= 0) Wmbridge.disconnect(connId)
+        waCall("disconnect")
     }
 
     fun connect() = executor.execute {
         val ctx = appContext
         if (ctx != null && !Prefs.protoEnabled(ctx, ProtoPicker.WA)) return@execute
-        if (state != "connected") Wmbridge.connect(connId)
-    }
-
-    fun startQrLogin() = executor.execute { Wmbridge.startLogin(connId) }
-
-    fun setFullHistoryOnLink(on: Boolean, restart: Boolean) = executor.execute {
-        Wmbridge.setFullHistoryOnLink(on)
-        if (restart) {
-            Wmbridge.stopLogin(connId)
-            Wmbridge.startLogin(connId)
+        if (state != "connected") {
+            waCall("start").obj?.optLong("edit_window_s")?.takeIf { it > 0 }?.let { waEditWindowSeconds = it }
         }
     }
 
-    fun stopLogin() = executor.execute { Wmbridge.stopLogin(connId) }
+    fun startQrLogin() = executor.execute { waCall("start_login") }
+
+    fun setFullHistoryOnLink(on: Boolean, restart: Boolean) = executor.execute {
+        waCall("full_history_on_link", "enabled" to on)
+        if (restart) {
+            waCall("stop_login")
+            waCall("start_login")
+        }
+    }
+
+    fun stopLogin() = executor.execute { waCall("stop_login") }
 
     fun requestPairCode(phone: String) = Thread {
-        Wmbridge.requestPairCode(connId, phone)
+        waCall("pair_phone", "phone" to phone)
     }.start()
 
     private val stageExecutor = Executors.newSingleThreadExecutor()
@@ -1076,21 +1129,55 @@ object Bridge : EventListener {
         }
     }
 
+    private val sendCanceled = ConcurrentHashMap.newKeySet<String>()
+
+    fun cancelSend(msg: MessageRow) {
+        val key = msgKey(msg.chatId, msg.id)
+        val live = synchronized(sendCanceled) {
+            (key in sendQueued || key in sendInFlight).also { if (it) sendCanceled.add(key) }
+        }
+        if (!live) return
+        forgetRetry(msg.chatId, msg.id)
+        disarmSendWatchdog(msg.chatId, msg.id)
+        retryWorker.execute {
+            db.deleteMessage(msg.chatId, msg.id)
+            notifyChat(msg.chatId)
+        }
+    }
+
+    private fun undoCanceledSend(chatId: String, sentId: String) {
+        val p = proto(chatId)
+        if (p.revokeWindowSeconds > 0) p.deleteForEveryone(chatId, sentId)
+        else p.deleteForMe(chatId, listOf(MessageRow(sentId, chatId, "", "", true, System.currentTimeMillis() / 1000, true)))
+        db.revokeMessage(chatId, sentId)
+        notifyChat(chatId)
+    }
+
     private fun runSend(row: MessageRow, send: (String) -> String): String {
         val key = msgKey(row.chatId, row.id)
-        sendQueued.remove(key)
+        val canceledEarly = synchronized(sendCanceled) {
+            sendQueued.remove(key)
+            sendCanceled.remove(key).also { if (!it) sendInFlight.add(key) }
+        }
+        if (canceledEarly) return ""
         if (!proto(row.chatId).connected) {
+            synchronized(sendCanceled) { sendInFlight.remove(key); sendCanceled.remove(key) }
             onMessageSendFailed(row.chatId, row.id)
             return ""
         }
-        sendInFlight.add(key)
         val resultId = try {
             send(wireId(row.id))
         } catch (e: Exception) {
             Log.w(TAG, "send threw for ${row.chatId}", e)
             ""
-        } finally {
+        }
+        val canceled = synchronized(sendCanceled) {
             sendInFlight.remove(key)
+            sendCanceled.remove(key)
+        }
+        if (canceled) {
+            if (resultId.isNotEmpty()) undoCanceledSend(row.chatId, resultId)
+            return ""
         }
         if (resultId.isEmpty()) {
             onMessageSendFailed(row.chatId, row.id)
@@ -1131,7 +1218,7 @@ object Bridge : EventListener {
         }
     }
 
-    private val waEditWindowSeconds: Long by lazy { Wmbridge.editWindowSeconds() }
+    @Volatile private var waEditWindowSeconds: Long = 20 * 60
 
     fun canEdit(msg: MessageRow): Boolean =
         System.currentTimeMillis() / 1000 - msg.timeSent < proto(msg.chatId).editWindowSeconds
@@ -1172,15 +1259,27 @@ object Bridge : EventListener {
         proto(msg.chatId).react(msg, emoji)
     }
 
-    fun deleteForMe(chatId: String, msgId: String, sendFailed: Boolean) {
-        forgetRetry(chatId, msgId)
-        val runner: java.util.concurrent.Executor =
-            if (sendFailed) retryWorker else protoExecutor(chatId)
-        runner.execute {
-            proto(chatId).deleteForMe(chatId, msgId)
-            db.deleteMessage(chatId, msgId)
-            notifyChat(chatId)
+    fun deleteForMe(msgs: List<MessageRow>) {
+        for ((key, group) in msgs.groupBy { it.chatId to it.sendFailed }) {
+            val (chatId, failed) = key
+            for (m in group) forgetRetry(chatId, m.id)
+            val runner: java.util.concurrent.Executor = if (failed) retryWorker else protoExecutor(chatId)
+            runner.execute {
+                proto(chatId).deleteForMe(chatId, group)
+                for (m in group) db.deleteMessageWithParts(chatId, m.id)
+                notifyChat(chatId)
+            }
         }
+    }
+
+    private fun syncsDeleteForMe(msg: MessageRow) =
+        !msg.sendFailed && !msg.id.startsWith(LOCAL_ID) && albumParentId(msg.id) == null
+
+    override fun onMessageDeletedForMe(chatId: String, msgId: String) {
+        if (wiping || msgId.isEmpty()) return
+        db.deleteMessageWithParts(chatId, msgId)
+        notifyChat(chatId)
+        notifyChatsChanged()
     }
 
     fun deleteChat(chatId: String, deleteMedia: Boolean) = protoExecutor(chatId).execute {
@@ -1231,6 +1330,36 @@ object Bridge : EventListener {
         proto(chatId).setMuted(chatId, muted)
     }
 
+    private val chatOps = Executors.newSingleThreadExecutor()
+
+    private fun changeChat(apply: () -> Unit, sync: () -> Boolean, undo: () -> Unit) = chatOps.execute {
+        apply()
+        notifyChatsChanged()
+        if (sync()) return@execute
+        undo()
+        notifyChatsChanged()
+        toastUi(R.string.chat_change_not_synced)
+    }
+
+    fun setArchived(chatId: String, archived: Boolean) {
+        var wasPinned = false
+        changeChat(
+            apply = {
+                wasPinned = db.isPinned(chatId)
+                db.setArchived(chatId, archived)
+                if (archived) db.setPinned(chatId, false)
+            },
+            sync = { proto(chatId).setArchived(chatId, archived) },
+            undo = { db.setArchived(chatId, !archived); db.setPinned(chatId, wasPinned) },
+        )
+    }
+
+    fun setPinned(chatId: String, pinned: Boolean) = changeChat(
+        apply = { db.setPinned(chatId, pinned) },
+        sync = { proto(chatId).setPinned(chatId, pinned) },
+        undo = { db.setPinned(chatId, !pinned) },
+    )
+
     private fun setMutedWa(chatId: String, muted: Boolean) {
         val storedLocally = db.setMuted(chatId, muted)
         if (storedLocally) {
@@ -1238,7 +1367,7 @@ object Bridge : EventListener {
             main.postDelayed({ pendingMute.remove(chatId) }, PENDING_MUTE_TTL_MS)
             notifyChatsChanged()
         }
-        if (!Wmbridge.setMute(connId, chatId, muted)) {
+        if (!waOk("set_muted", "chat_id" to chatId, "muted" to muted)) {
             Log.w(TAG, "mute change not synced for $chatId (offline?)")
             toastUi(R.string.mute_not_synced)
             if (storedLocally) {
@@ -1253,8 +1382,7 @@ object Bridge : EventListener {
         val flags = db.mutedFlags()
         val ids = flags.keys.filter { it !in pendingMute && isWaId(it) }
         if (ids.isEmpty()) return@execute
-        val mutedNow = Wmbridge.mutedChats(connId, ids.joinToString("\n"))
-            .split("\n").filterTo(HashSet()) { it.isNotEmpty() }
+        val mutedNow = Rpc.strings(waCall("muted_chats", "chat_ids" to ids).obj?.optJSONArray("chat_ids")).toHashSet()
         var changed = false
         for (id in ids) {
             val serverMuted = id in mutedNow
@@ -1272,9 +1400,8 @@ object Bridge : EventListener {
     }
 
     private fun quoteArgs(q: MessageRow?): Triple<String, String, String> =
-        Triple(q?.id?.let(::waId) ?: "", q?.let { quotedPreview(it) } ?: "", q?.senderId ?: "")
+        Triple(q?.id?.let(::baseMessageId) ?: "", q?.let { quotedPreview(it) } ?: "", q?.senderId ?: "")
 
-    private fun waId(id: String): String = albumParentId(id) ?: id
 
     private fun sendMediaBlocking(row: MessageRow, send: (Protocol, String) -> String): String {
         val p = proto(row.chatId)
@@ -1305,9 +1432,18 @@ object Bridge : EventListener {
         caption: String = "", quoted: MessageRow? = null, viewOnce: Boolean = false,
         ordered: Boolean = false,
     ) = stageExecutor.execute {
-        val row = stageFile(chatId, filePath, fileName, mimeType, caption, quoted)
+        val row = if (mimeType == "image/gif" && !viewOnce && proto(chatId).gifAsVideo) {
+            stage(chatId, mintId(chatId), caption, "gif", filePath, quoted)
+        } else stageFile(chatId, filePath, fileName, mimeType, caption, quoted)
         val send = { sendFileBlocking(row, fileName, mimeType, caption, quoted, viewOnce) }
         if (ordered) enqueueOrdered(row.chatId, send) else mediaExecutor.execute { send() }
+    }
+
+    private fun gifAsVideo(gifPath: String): String? {
+        val out = appContext?.stagingFile("attach", "gif.mp4") ?: return null
+        if (GifVideo.convert(java.io.File(gifPath), out)) return out.path
+        out.delete()
+        return null
     }
 
     private fun stageFile(
@@ -1334,6 +1470,7 @@ object Bridge : EventListener {
             "video" -> sendMediaBlocking(row) { p, id ->
                 p.sendVideo(chatId, id, filePath, caption, quoted, viewOnce)
             }
+            "gif" -> sendMediaBlocking(row) { p, id -> p.sendGif(chatId, id, filePath, caption, quoted) }
             else -> sendMediaBlocking(row) { p, id ->
                 p.sendDocument(chatId, id, filePath, fileName, mimeType, quoted)
             }
@@ -1347,6 +1484,11 @@ object Bridge : EventListener {
         Tg.selfId().let { if (it.isNotEmpty()) return chatId == it }
         return db.isSelfContact(chatId)
     }
+
+    private val DEFAULT_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
+
+    fun reactionChoices(msg: MessageRow): List<String> =
+        proto(msg.chatId).reactionChoices(msg) ?: DEFAULT_REACTIONS
 
     fun reactionsOf(msg: MessageRow): List<Pair<String, String>> =
         proto(msg.chatId).reactionSenders(msg) ?: db.reactionsOf(msg.chatId, msg.id)
@@ -1395,6 +1537,11 @@ object Bridge : EventListener {
     }
 
     private fun sendRow(
+        p: Protocol, target: String, msgId: String, row: MessageRow, quoted: MessageRow?,
+        mentions: List<Mention>,
+    ): String = forwardable(p, row).let { m -> sendRowAs(p, target, msgId, m, quoted, mentions) }
+
+    private fun sendRowAs(
         p: Protocol, target: String, msgId: String, m: MessageRow, quoted: MessageRow?,
         mentions: List<Mention>,
     ): String = when (m.msgType) {
@@ -1465,6 +1612,11 @@ object Bridge : EventListener {
     private fun isStagingPath(filePath: String): Boolean {
         val cacheDir = appContext?.cacheDir ?: return false
         return filePath.startsWith(cacheDir.path + "/")
+    }
+
+    fun isCancelable(msg: MessageRow): Boolean {
+        val key = msgKey(msg.chatId, msg.id)
+        return key in sendInFlight || key in sendQueued
     }
 
     fun isSending(msg: MessageRow): Boolean {
@@ -1683,6 +1835,11 @@ object Bridge : EventListener {
     }
 
     private const val FORWARD_FILE_WAIT_MS = 120_000L
+    private const val CATCH_UP_THROTTLE_MS = 10 * 60_000L
+    private const val GAP_RETRY_MS = 2 * 60_000L
+    private const val GAP_MAX_BATCHES = 50
+    private const val GAP_MAX_RESUMES = 10
+    private const val REUSE_MEDIA_MAX_AGE_S = 7 * 24 * 3600L
 
     private val fileWaits = ConcurrentHashMap<String, CountDownLatch>()
 
@@ -1725,12 +1882,17 @@ object Bridge : EventListener {
     }
 
     private fun forwardStagedBlocking(source: MessageRow, row: MessageRow): String {
+        val target = row.chatId
+        val p = proto(target)
+        if (p.canReuseMedia(target, source)) {
+            armSendWatchdog(row)
+            return runSend(row) { id -> p.forwardMedia(target, id, source) }
+        }
         val ready = withLocalFile(source)
         if (ready == null) {
-            markSendFailed(row.chatId, row.id, retry = false)
+            markSendFailed(target, row.id, retry = false)
             return ""
         }
-        val target = row.chatId
         if (ready.filePath != row.filePath) db.setFileState(target, row.id, ready.filePath, 2)
         // Only once the file is here: the watchdog would give up on a row whose
         // media is still coming down, and mark a send that has not started failed.
@@ -1738,6 +1900,13 @@ object Bridge : EventListener {
         return sendMediaBlocking(row.copy(filePath = ready.filePath)) { p, id ->
             sendRow(p, target, id, ready, null, emptyList())
         }
+    }
+
+    private fun forwardable(p: Protocol, m: MessageRow): MessageRow {
+        if (p === TgTransport) return m
+        val ext = m.filePath.substringAfterLast('.', "").lowercase()
+        if (ext != "tgs" && ext != "webm") return m
+        return m.copy(msgType = "document", text = java.io.File(m.filePath).name)
     }
 
     private fun fetchable(m: MessageRow): Boolean = m.msgType !in NEEDS_LOCAL_FILE ||
@@ -1800,7 +1969,7 @@ object Bridge : EventListener {
     private fun sendOnline() {
         if (state != "connected") return
         val on = uiVisible
-        executor.execute { Wmbridge.setOnline(connId, on) }
+        executor.execute { waCall("set_online", "online" to on) }
     }
 
     private val userRequestedDownloads = CopyOnWriteArraySet<String>()
@@ -1884,8 +2053,7 @@ object Bridge : EventListener {
     const val NUMBER_LOOKUP_FAILED = "failed"
 
     fun resolveNumber(phone: String): String =
-        if (connId >= 0 && phone.isNotEmpty()) Wmbridge.resolveNumber(connId, phone)
-        else NUMBER_LOOKUP_FAILED
+        if (connId >= 0 && phone.isNotEmpty()) Rpc.chatForPhone(wa, phone) else NUMBER_LOOKUP_FAILED
 
     fun rememberContact(chatId: String, name: String) {
         if (chatId.isEmpty() || name.isEmpty()) return
@@ -1915,21 +2083,19 @@ object Bridge : EventListener {
     fun isHistoryExhausted(chatId: String): Boolean = proto(chatId).isHistoryExhausted(chatId)
 
     private class SeekState(
-        val chatId: String, val targetId: String, var anchor: Anchor, var pagesLeft: Int,
+        val chatId: String, val targetId: String, var anchor: Db.MsgRef, var pagesLeft: Int,
     ) {
         var busyRetriesLeft: Int = 40
     }
     @Volatile private var seek: SeekState? = null
 
-    fun seekMessage(chatId: String, targetId: String, from: MessageRow, maxPages: Int) =
-        proto(chatId).seekMessage(chatId, targetId, from, maxPages)
+    fun seekMessage(chatId: String, targetId: String, maxPages: Int) =
+        proto(chatId).seekMessage(chatId, targetId, maxPages)
 
-    private fun seekMessageWa(
-        chatId: String, targetId: String,
-        fromId: String, fromTime: Long, fromFromMe: Boolean, maxPages: Int,
-    ) = executor.execute {
+    private fun seekMessageWa(chatId: String, targetId: String, maxPages: Int) = executor.execute {
         if (db.hasMessage(chatId, targetId)) { notifySeek(chatId, targetId, true); return@execute }
-        seek = SeekState(chatId, targetId, Anchor(fromId, fromTime, fromFromMe), maxPages)
+        val anchor = oldestAnchor(chatId) ?: return@execute notifySeek(chatId, targetId, false)
+        seek = SeekState(chatId, targetId, anchor, maxPages)
         driveSeekPage()
     }
 
@@ -1956,25 +2122,29 @@ object Bridge : EventListener {
 
     private class HistoryReq(
         val chatId: String, val anchorId: String, val forExport: Boolean, val gen: Long,
-        val forSeek: Boolean = false, val forSyncAll: Boolean = false,
+        val forSeek: Boolean = false, val forSyncAll: Boolean = false, val forGap: Boolean = false,
     )
-    private class Anchor(val id: String, val time: Long, val fromMe: Boolean)
+    private fun oldestAnchor(chatId: String) =
+        db.oldestMessage(chatId)?.let { Db.MsgRef(baseMessageId(it.id), it.senderId, it.fromMe, it.timeSent) }
 
     @Volatile private var historyInFlight: HistoryReq? = null
     private var historyGen = 0L
-    private val historyAnchor = ConcurrentHashMap<String, Anchor>()
+    private val historyAnchor = ConcurrentHashMap<String, Db.MsgRef>()
 
     private fun sendHistoryPage(
-        chatId: String, anchor: Anchor, forExport: Boolean, forSeek: Boolean = false,
+        chatId: String, anchor: Db.MsgRef, forExport: Boolean, forSeek: Boolean = false,
+        forGap: Boolean = false,
     ): HistoryReq? {
         if (historyInFlight != null) return null
         val gen = ++historyGen
-        if (!Wmbridge.requestChatHistory(
-                connId, chatId, anchor.id, anchor.time, anchor.fromMe, HISTORY_PAGE, forExport)
+        if (!waOk(
+                "history", "chat_id" to chatId, "before_id" to anchor.id, "before_ts" to anchor.ts,
+                "before_outgoing" to anchor.fromMe, "limit" to HISTORY_PAGE, "for_export" to forExport,
+            )
         ) return null
         val req = HistoryReq(
             chatId, anchor.id, forExport, gen, forSeek,
-            forSyncAll = !forExport && !forSeek && syncAllChat == chatId,
+            forSyncAll = !forExport && !forSeek && !forGap && syncAllChat == chatId, forGap = forGap,
         )
         historyInFlight = req
         main.postDelayed({ executor.execute { historyTimeout(gen) } }, HISTORY_TIMEOUT_MS)
@@ -1986,6 +2156,10 @@ object Bridge : EventListener {
         if (req.gen != gen) return
         historyInFlight = null
         Log.w(TAG, "history request timed out for ${req.chatId}")
+        if (req.forGap) {
+            main.postDelayed({ executor.execute { driveGap() } }, GAP_RETRY_MS)
+            return
+        }
         if (req.forSeek) {
             seek?.let { s ->
                 if (s.chatId == req.chatId) { seek = null; notifySeek(s.chatId, s.targetId, false) }
@@ -1996,15 +2170,140 @@ object Bridge : EventListener {
         else if (req.forSyncAll) endSyncAll(req.chatId, complete = false)
     }
 
+    private class GapRun(val chatId: String, var anchor: Db.MsgRef, val floor: Long) {
+        var batches = 0
+        var askedAnchor = false
+    }
+
+    private val gapQueue = ArrayDeque<String>()
+    private var gapRun: GapRun? = null
+    private var lastCatchUp = 0L
+    @Volatile private var appStateSynced = false
+
+    private fun catchUpIfBehind() = executor.execute {
+        val now = System.currentTimeMillis()
+        if (now - lastCatchUp < CATCH_UP_THROTTLE_MS) return@execute
+        lastCatchUp = now
+        for (gap in db.gaps()) {
+            if (gap.resumes >= GAP_MAX_RESUMES) { db.closeGap(gap.chatId); continue }
+            db.resumeGap(gap.chatId)
+            queueGap(gap.chatId)
+        }
+        val behind = waBehindChats().filter { caughtUp[it.chatId] != it.lastTime }
+        if (behind.isEmpty()) return@execute driveGap()
+        for (b in behind) caughtUp[b.chatId] = b.lastTime
+        waCall("recent_conversations")
+        behind.filter { it.newest > 0 }.minOfOrNull { it.newest }?.let { from ->
+            waCall("full_history", "from_ms" to from * 1000, "days" to (now / 1000 - from) / 86_400 + 1)
+        }
+        if (openBehindGaps(behind) && !appStateSynced) {
+            Thread {
+                appStateSynced = waOk("full_app_state_sync")
+                executor.execute {
+                    openBehindGaps(waBehindChats())
+                    driveGap()
+                }
+            }.start()
+        }
+        driveGap()
+    }
+
+    private val caughtUp = HashMap<String, Long>()
+
+    private var gapRetryPending = false
+
+    private var historyWanted: String? = null
+
+    private fun retryGapLater() {
+        if (gapRetryPending) return
+        gapRetryPending = true
+        main.postDelayed({ executor.execute { gapRetryPending = false; driveGap() } }, 2_000)
+    }
+
+    private fun waBehindChats() = db.behindChats().filter { isWaId(it.chatId) }
+
+    private fun openBehindGaps(behind: List<Db.Behind>): Boolean {
+        var unanchored = false
+        for (b in behind) {
+            val a = db.anchor(b.chatId)
+            if (a != null && a.ts > b.newest) openGap(b.chatId, a, b.newest) else unanchored = true
+        }
+        return unanchored
+    }
+
+    private fun openGap(chatId: String, anchor: Db.MsgRef, floor: Long) {
+        db.openGap(chatId, anchor, floor)
+        queueGap(chatId)
+    }
+
+    private fun queueGap(chatId: String) {
+        if (gapRun?.chatId != chatId && chatId !in gapQueue) gapQueue.add(chatId)
+    }
+
+    private fun driveGap() {
+        if (state != "connected") return
+        if (historyWanted != null) return retryGapLater()
+        val run = gapRun ?: run {
+            val chatId = gapQueue.removeFirstOrNull() ?: return
+            val gap = db.gap(chatId) ?: return driveGap()
+            GapRun(chatId, gap.anchor, gap.floor).also { gapRun = it }
+        }
+        val a = run.anchor
+        if (sendHistoryPage(run.chatId, a, forExport = false, forGap = true) == null) {
+            if (historyInFlight == null) {
+                gapRun = null
+                return
+            }
+            return retryGapLater()
+        }
+        if (!run.askedAnchor) {
+            run.askedAnchor = true
+            if ((a.fromMe || a.senderId.isNotEmpty()) && !db.hasMessage(run.chatId, a.id)) {
+                waCall("request_unavailable", "chat_id" to run.chatId, "sender_id" to a.senderId, "message_id" to a.id)
+            }
+        }
+    }
+
+    private fun onGapPage(chatId: String, exhausted: Boolean, oldest: Db.MsgRef) {
+        val run = gapRun ?: return
+        if (run.chatId != chatId) return
+        if (exhausted || oldest.ts <= run.floor) {
+            db.closeGap(chatId)
+            gapRun = null
+        } else {
+            run.anchor = oldest
+            db.moveGap(chatId, oldest)
+            if (++run.batches >= GAP_MAX_BATCHES) gapRun = null
+        }
+        notifyChat(chatId)
+        driveGap()
+    }
+
+    override fun onChatAnchor(
+        chatId: String, msgId: String, senderId: String, fromMe: Boolean, timestamp: Long, live: Boolean,
+    ) = executor.execute {
+        if (wiping) return@execute
+        val anchor = Db.MsgRef(msgId, senderId, fromMe, timestamp)
+        db.saveAnchor(chatId, anchor)
+        if (!live || isNewsletterId(chatId) || db.hasMessage(chatId, msgId)) return@execute
+        val newest = db.newestTime(chatId)
+        if (timestamp > newest + 60) {
+            openGap(chatId, anchor, newest)
+            driveGap()
+        }
+    }
+
     private fun requestHistoryPageWa(chatId: String, retryIfBusy: Boolean = false) {
+        if (historyWanted == chatId) historyWanted = null
         if (chatId in historyExhausted) { endSyncAll(chatId, complete = true); return }
         val anchor = historyAnchor[chatId]
-            ?: db.oldestMessage(chatId)?.let { Anchor(it.id, it.timeSent, it.fromMe) }
+            ?: oldestAnchor(chatId)
         if (anchor == null) { endSyncAll(chatId, complete = true); return }
         historyAnchor[chatId] = anchor
-        if (sendHistoryPage(chatId, anchor, forExport = false) == null &&
-            retryIfBusy && syncAllChat == chatId
-        ) {
+        if (sendHistoryPage(chatId, anchor, forExport = false) != null) return
+        val gapBusy = historyInFlight?.forGap == true
+        if (gapBusy) historyWanted = chatId
+        if (gapBusy || (retryIfBusy && syncAllChat == chatId)) {
             main.postDelayed({ executor.execute { requestHistoryPageWa(chatId, true) } }, 500)
         }
     }
@@ -2017,6 +2316,10 @@ object Bridge : EventListener {
         if (req == null || req.chatId != chatId || req.forExport != forExport) return@execute
         historyInFlight = null
         val exhausted = count == 0L || oldestId.isEmpty() || oldestId == req.anchorId
+        if (req.forGap) {
+            onGapPage(chatId, exhausted, Db.MsgRef(oldestId, "", oldestFromMe, oldestTime))
+            return@execute
+        }
         if (req.forSeek) {
             val s = seek
             if (s == null || s.chatId != chatId) return@execute
@@ -2024,7 +2327,7 @@ object Bridge : EventListener {
             when {
                 db.hasMessage(chatId, s.targetId) -> { seek = null; notifySeek(chatId, s.targetId, true) }
                 exhausted -> { seek = null; notifySeek(chatId, s.targetId, false) }
-                else -> { s.anchor = Anchor(oldestId, oldestTime, oldestFromMe); driveSeekPage() }
+                else -> { s.anchor = Db.MsgRef(oldestId, "", oldestFromMe, oldestTime); driveSeekPage() }
             }
             return@execute
         }
@@ -2032,7 +2335,7 @@ object Bridge : EventListener {
             val ex = chatExport ?: return@execute
             if (ex.chatId != chatId) return@execute
             if (exhausted) { finishExport(ex, complete = true); return@execute }
-            ex.anchor = Anchor(oldestId, oldestTime, oldestFromMe)
+            ex.anchor = Db.MsgRef(oldestId, "", oldestFromMe, oldestTime)
             notifyExportProgress(ex)
             requestExportPage(ex)
             return@execute
@@ -2042,7 +2345,7 @@ object Bridge : EventListener {
             historyExhausted.add(chatId)
             endSyncAll(chatId, complete = true)
         } else {
-            historyAnchor[chatId] = Anchor(oldestId, oldestTime, oldestFromMe)
+            historyAnchor[chatId] = Db.MsgRef(oldestId, "", oldestFromMe, oldestTime)
             continueSyncAll(chatId)
         }
     }
@@ -2065,7 +2368,7 @@ object Bridge : EventListener {
             if (chatExport != null || (syncAllChat != null && syncAllChat != chatId)) return@execute
             historyExhausted.remove(chatId)
             db.newestMessage(chatId)?.let {
-                historyAnchor[chatId] = Anchor(it.id, it.timeSent, it.fromMe)
+                historyAnchor[chatId] = Db.MsgRef(it.id, it.senderId, it.fromMe, it.timeSent)
             }
             syncAllChat = chatId
             syncAllRounds = 0
@@ -2101,7 +2404,7 @@ object Bridge : EventListener {
     private class ChatExport(val chatId: String, val uri: android.net.Uri) {
         val collected = ConcurrentHashMap<String, MessageRow>()
         val revoked: MutableSet<String> = ConcurrentHashMap.newKeySet()
-        @Volatile var anchor: Anchor? = null
+        @Volatile var anchor: Db.MsgRef? = null
         var busyRetriesLeft: Int = 40
     }
 
@@ -2120,12 +2423,12 @@ object Bridge : EventListener {
             cancelSyncAllQuietly(chatId)
             val ex = ChatExport(chatId, uri)
             chatExport = ex
-            val oldest = db.oldestMessage(chatId)
+            val oldest = oldestAnchor(chatId)
             if (oldest == null || chatId in historyExhausted) {
                 finishExport(ex, complete = true)
                 return@execute
             }
-            ex.anchor = Anchor(oldest.id, oldest.timeSent, oldest.fromMe)
+            ex.anchor = oldest
             notifyExportProgress(ex)
             requestExportPage(ex)
         }
@@ -2235,7 +2538,7 @@ object Bridge : EventListener {
         db.latestUnread(chatId) ?: return@execute
         val latest = db.latestUnread(chatId, remoteOnly = true)
         db.markChatRead(chatId)
-        if (latest != null) Wmbridge.markRead(connId, chatId, latest.senderId, waId(latest.id), latest.timeSent)
+        if (latest != null) waCall("mark_read", "chat_id" to chatId, "messages" to listOf(Rpc.ref(latest)))
         notifyChatsChanged()
     }
 
@@ -2243,43 +2546,40 @@ object Bridge : EventListener {
 
     fun resolveChatId(chatId: String): String {
         if (connId < 0 || isTg(chatId) || !chatId.endsWith("@lid")) return chatId
-        return Wmbridge.resolveChatId(connId, chatId).ifEmpty { chatId }
+        return waCall("resolve_chat_id", "chat_id" to chatId).str("chat_id").ifEmpty { chatId }
     }
 
     fun fetchPrivacySettings(onResult: (Map<String, String>?) -> Unit) = executor.execute {
-        val raw = Wmbridge.getPrivacySettings(connId)
-        val map = if (raw.isEmpty()) null else raw.lineSequence().mapNotNull { line ->
-            val i = line.indexOf('=')
-            if (i <= 0) null else line.substring(0, i) to line.substring(i + 1)
-        }.toMap()
+        val levels = waCall("privacy").obj?.optJSONObject("levels")
+        val map = levels?.keys()?.asSequence()?.associateWith { levels.optString(it) }
         main.post { onResult(map) }
     }
 
     fun setPrivacySetting(name: String, value: String, onResult: (Boolean) -> Unit) =
         executor.execute {
-            val ok = Wmbridge.setPrivacySetting(connId, name, value)
+            val ok = waOk("set_privacy", "setting" to name, "level" to value)
             main.post { onResult(ok) }
         }
 
-    fun myName(): String = if (connId >= 0) Wmbridge.getMyName(connId) else ""
+    fun myName(): String = waCall("profile").str("name")
 
     fun setMyName(name: String, onResult: (Boolean) -> Unit) = executor.execute {
-        val ok = connId >= 0 && Wmbridge.setMyName(connId, name)
+        val ok = waOk("update_profile", "name" to name)
         main.post { onResult(ok) }
     }
 
     fun fetchMyAbout(onResult: (String) -> Unit) = executor.execute {
-        val about = if (connId >= 0) Wmbridge.getMyAbout(connId) else ""
+        val about = waCall("profile").str("about")
         main.post { onResult(about) }
     }
 
     fun setAbout(text: String, onResult: (Boolean) -> Unit) = executor.execute {
-        val ok = connId >= 0 && Wmbridge.setAbout(connId, text)
+        val ok = waOk("update_profile", "about" to text)
         main.post { onResult(ok) }
     }
 
     fun setProfilePicture(jpegPath: String, onResult: (Boolean) -> Unit) = mediaExecutor.execute {
-        val ok = connId >= 0 && Wmbridge.setProfilePicture(connId, jpegPath)
+        val ok = waOk("set_avatar", "path" to jpegPath)
         main.post { onResult(ok) }
     }
 
@@ -2331,7 +2631,7 @@ object Bridge : EventListener {
         syncAllChat?.let { endSyncAll(it, complete = false) }
         wiping = true
         try {
-            Wmbridge.logout(connId)
+            waCall("logout")
             db.clearWaData()
         } finally {
             wiping = false
@@ -2348,6 +2648,12 @@ object Bridge : EventListener {
         historyExhausted.clear()
         syncAllChat = null
         syncAllRounds = 0
+        gapRun = null
+        gapQueue.clear()
+        caughtUp.clear()
+        historyWanted = null
+        lastCatchUp = 0
+        appStateSynced = false
         pendingMute.clear()
         appContext?.let { Prefs.clearChatPrefsWhere(it) { id -> isWaId(id) } }
         downloading.removeAll { isWaId(it.substringBeforeLast('/')) }
@@ -2463,7 +2769,7 @@ object Bridge : EventListener {
         if (!isNewsletterId(chatId) || connId < 0 || state != "connected") return
         if (System.currentTimeMillis() < (channelLiveUntil[chatId] ?: 0L)) return
         mediaExecutor.execute {
-            val seconds = Wmbridge.newsletterOpen(connId, chatId)
+            val seconds = waCall("channel_open", "chat_id" to chatId).obj?.optLong("until") ?: 0L
             if (seconds <= 0) return@execute
             channelLiveUntil[chatId] = System.currentTimeMillis() + seconds * 1000
             retryScheduler.schedule(
@@ -2484,6 +2790,7 @@ object Bridge : EventListener {
             channelLiveUntil.clear()
             subscribeChannel(activeChatId)
             refetchUnsupported(activeChatId)
+            catchUpIfBehind()
         }
         notifyAccountState(ProtoPicker.WA, state)
     }
@@ -2521,7 +2828,7 @@ object Bridge : EventListener {
         if (connId < 0) return
         var merged = false
         for (lid in db.lidChats()) {
-            val pn = Wmbridge.resolveChatId(connId, lid)
+            val pn = waCall("resolve_chat_id", "chat_id" to lid).str("chat_id")
             if (pn.isEmpty() || pn == lid) continue
             if (db.mergeChat(lid, pn)) {
                 merged = true
@@ -2559,8 +2866,8 @@ object Bridge : EventListener {
         if (keys.isEmpty()) return false
         val ids = keys.map { it.first }
         resendPending.addAll(ids)
-        val encoded = keys.joinToString("\n") { (msgId, senderId) -> "$senderId|$msgId" }
-        if (Wmbridge.requestMessagesResend(connId, chatId, encoded)) return true
+        val refs = keys.map { (msgId, senderId) -> Rpc.ref(msgId, senderId) }
+        if (waOk("refetch", "chat_id" to chatId, "messages" to refs)) return true
         resendPending.removeAll(ids.toSet())
         return false
     }
@@ -2583,6 +2890,7 @@ object Bridge : EventListener {
     ) {
         if (wiping) return
         val isResend = resendPending.remove(msgId)
+        val gapFloor = if (!isHistory && !isNewsletterId(chatId)) db.behindFloor(chatId) else null
         ingestMessage(
             MessageRow(
                 msgId, chatId, senderId, text, fromMe, timeSent, isRead, msgType, fileId,
@@ -2592,9 +2900,13 @@ object Bridge : EventListener {
                 quotedType = quotedType, senderName = senderName,
                 forwarded = isForwarded, latitude = latitude, longitude = longitude
             ),
-            notify = !isHistory && !isResend && msgType != UNDECRYPTABLE_TYPE,
+            notify = !isHistory && !isResend && msgType != UNDECRYPTABLE_TYPE && albumParentId(msgId) == null,
             fetchMedia = !isHistory,
         )
+        if (gapFloor != null) executor.execute {
+            openGap(chatId, Db.MsgRef(msgId, senderId, fromMe, timeSent), gapFloor)
+            driveGap()
+        }
     }
 
     private fun memberName(id: String): String = db.displayName(id).takeUnless { it == id }
@@ -2634,7 +2946,7 @@ object Bridge : EventListener {
             }
         }
         if (notify && !row.edited && !row.fromMe && !row.isRead && row.msgType !in LEAVE_EVENT_TYPES &&
-            row.chatId != activeChatId && !db.isMuted(row.chatId)
+            row.chatId != activeChatId && !db.isSilenced(row.chatId)
         ) {
             postMessageNotification(row.chatId, row.senderId, row.text, row.msgType, row.timeSent)
         }
@@ -2709,19 +3021,19 @@ object Bridge : EventListener {
         notifyChatRow(chatId, msgId)
     }
 
-    override fun onPoll(chatId: String, msgId: String, options: String, multi: Boolean) {
+    override fun onPoll(chatId: String, msgId: String, options: List<String>, multi: Boolean) {
         if (wiping) return
-        val list = options.split(Poll.SEP)
-        db.setPollOptions(chatId, msgId, list, multi)
-        db.resolvePollHashes(chatId, msgId, list)
+        db.setPollOptions(chatId, msgId, options, multi)
+        db.resolvePollHashes(chatId, msgId, options)
         notifyChatRow(chatId, msgId)
     }
 
     override fun onPollVote(
-        chatId: String, pollId: String, voterId: String, choices: String, votedAt: Long,
+        chatId: String, pollId: String, voterId: String, choices: List<String>, votedAt: Long,
     ) {
         if (wiping) return
-        val resolved = db.pollOptions(chatId, pollId)?.let { Poll.resolveChoices(it, choices) } ?: choices
+        val raw = choices.joinToString(",")
+        val resolved = db.pollOptions(chatId, pollId)?.let { Poll.resolveChoices(it, raw) } ?: raw
         db.upsertPollVote(chatId, pollId, voterId, resolved, votedAt)
         notifyChatRow(chatId, pollId)
     }
@@ -2731,15 +3043,10 @@ object Bridge : EventListener {
         db.setServerId(chatId, msgId, serverId)
     }
 
-    override fun onReactionCounts(chatId: String, msgId: String, serverId: Long, counts: String) {
+    override fun onReactionCounts(chatId: String, msgId: String, serverId: Long, counts: List<Pair<String, Int>>) {
         if (wiping) return
         val id = msgId.ifEmpty { db.messageIdByServerId(chatId, serverId) ?: return }
-        val parsed = counts.split(',').mapNotNull { entry ->
-            val emoji = entry.substringBeforeLast('=', "")
-            val n = entry.substringAfterLast('=').toIntOrNull() ?: 0
-            if (emoji.isEmpty() || n <= 0) null else emoji to n
-        }
-        if (db.replaceCountReactions(chatId, id, parsed)) notifyChatRow(chatId, id)
+        if (db.replaceCountReactions(chatId, id, counts)) notifyChatRow(chatId, id)
     }
 
     private val newsletterBusy = ConcurrentHashMap.newKeySet<String>()
@@ -2748,7 +3055,8 @@ object Bridge : EventListener {
         if (connId < 0 || chatId in historyExhausted || !newsletterBusy.add(chatId)) return
         try {
             val before = db.oldestServerId(chatId)
-            val n = Wmbridge.fetchNewsletterPage(connId, chatId, before, NEWSLETTER_PAGE.toLong())
+            val n = waCall("channel_page", "chat_id" to chatId, "before" to before, "limit" to NEWSLETTER_PAGE)
+                .obj?.optLong("count") ?: -1L
             if (n >= 0 && n < NEWSLETTER_PAGE && (before > 0 || n == 0L)) historyExhausted.add(chatId)
             notifyChat(chatId)
         } finally {
@@ -2866,6 +3174,25 @@ object Bridge : EventListener {
         if (wiping) return
         pendingMute.remove(chatId)
         db.setMuted(chatId, muted)
+        notifyChatsChanged()
+    }
+
+    override fun onArchive(chatId: String, archived: Boolean) {
+        if (wiping) return
+        db.setArchived(chatId, archived)
+        notifyChatsChanged()
+    }
+
+    override fun onStorageFlags(flags: List<Db.ChatFlags>): List<String> {
+        if (wiping) return emptyList()
+        val (changed, missing) = db.applyChatFlags(flags)
+        if (changed) notifyChatsChanged()
+        return missing
+    }
+
+    override fun onPin(chatId: String, pinned: Boolean) {
+        if (wiping) return
+        db.setPinned(chatId, pinned)
         notifyChatsChanged()
     }
 
@@ -2996,12 +3323,16 @@ object Bridge : EventListener {
         return Prefs.protoEnabled(ctx, proto)
     }
 
-    fun visibleChats(): List<ChatRow> {
-        val ctx = appContext ?: return db.chats()
+    fun visibleChats(archived: Boolean? = null): List<ChatRow> = withoutHidden(db.chats(archived)) { it.id }
+
+    fun visibleArchivedChats(): List<Pair<String, Boolean>> = withoutHidden(db.archivedChats()) { it.first }
+
+    private fun <T> withoutHidden(chats: List<T>, id: (T) -> String): List<T> {
+        val ctx = appContext ?: return chats
         val hidden = Accounts.ALL.filterNot { Prefs.protoEnabled(ctx, it.proto) }
             .map { it.proto }.toSet()
-        if (hidden.isEmpty()) return db.chats()
-        return db.chats().filterNot { Accounts.ofChat(it.id).proto in hidden }
+        if (hidden.isEmpty()) return chats
+        return chats.filterNot { Accounts.ofChat(id(it)).proto in hidden }
     }
 
 

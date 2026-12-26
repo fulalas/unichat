@@ -30,6 +30,8 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
         private const val M_DELETE = 11
         private const val M_OPEN_OTHER = 12
         private const val M_LEAVE = 13
+        private const val M_ARCHIVE = 14
+        private const val M_PIN = 15
         private const val M_NEW_GROUP = 40
         private const val M_CHANNELS = 41
     }
@@ -44,8 +46,12 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         onBack {
-            if (!::adapter.isInitialized || !adapter.selectionMode) return@onBack false
-            adapter.clearSelection()
+            if (!::adapter.isInitialized) return@onBack false
+            when {
+                adapter.selectionMode -> adapter.clearSelection()
+                showArchived -> setShowArchived(false)
+                else -> return@onBack false
+            }
             true
         }
 
@@ -60,11 +66,17 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
         emptyText = findViewById(R.id.emptyText)
         adapter = ChatListAdapter(
             onClick = { chat ->
-                if (PhoneBook.isPhoneEntry(chat.id)) openPhoneEntry(chat)
-                else openChat(chat.id, chat.name)
+                when {
+                    chat.id == ChatListAdapter.ARCHIVED_ROW_ID -> setShowArchived(true)
+                    PhoneBook.isPhoneEntry(chat.id) -> openPhoneEntry(chat)
+                    else -> openChat(chat.id, chat.name)
+                }
             },
             onAvatarClick = { chat ->
-                if (!PhoneBook.isPhoneEntry(chat.id)) Bridge.openAvatar(this, chat.id)
+                when {
+                    chat.id == ChatListAdapter.ARCHIVED_ROW_ID -> setShowArchived(true)
+                    !PhoneBook.isPhoneEntry(chat.id) -> Bridge.openAvatar(this, chat.id)
+                }
             },
             onSelectionChanged = { onSelectionChanged() },
             onDragArm = { dragSelect?.arm() },
@@ -182,12 +194,39 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
         chatList.postDelayed(bgReloadRelease, 1000)
     }
 
+    private var showArchived = false
+
+    private fun setShowArchived(show: Boolean) {
+        showArchived = show
+        actionMode?.finish()
+        supportActionBar?.title = if (show) getString(R.string.archived) else getString(R.string.app_name)
+        supportActionBar?.setDisplayHomeAsUpEnabled(show)
+        reload()
+    }
+
+    override fun onSupportNavigateUp(): Boolean {
+        if (showArchived) setShowArchived(false)
+        return true
+    }
+
     private fun reload() {
+        val archivedView = showArchived
         io.execute {
             val showChannels = Prefs.showChannels(this)
-            val chats = Bridge.visibleChats().filter { showChannels || !isNewsletterId(it.id) }
+            val keep = { id: String -> showChannels || !isNewsletterId(id) }
+            val chats = Bridge.visibleChats(archivedView).filter { keep(it.id) }
+            val archived = if (archivedView) emptyList()
+                else Bridge.visibleArchivedChats().filter { keep(it.first) }
+            val rows = if (archived.isEmpty()) chats else listOf(
+                ChatRow(
+                    id = ChatListAdapter.ARCHIVED_ROW_ID, name = getString(R.string.archived),
+                    lastText = "", lastTime = 0, unread = archived.count { it.second },
+                    isGroup = false,
+                )
+            ) + chats
             runOnUiThread {
-                allChats = chats
+                if (archivedView != showArchived) return@runOnUiThread
+                allChats = rows
                 applyFilter()
             }
         }
@@ -278,9 +317,9 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
             runOnUiThread {
                 if (query != q) return@runOnUiThread
                 val chatMatches = allChats.filter {
-                    Search.contains(it.displayLabel(), folded) ||
+                    it.id != ChatListAdapter.ARCHIVED_ROW_ID && (Search.contains(it.displayLabel(), folded) ||
                         Search.contains(it.name, folded) ||
-                        Search.contains(it.id, folded)
+                        Search.contains(it.id, folded))
                 }
                 val seen = chatMatches.mapTo(HashSet()) { it.id }
                 val known = chatMatches + contacts.filter { it.id !in seen }
@@ -499,8 +538,10 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
                 setIcon(R.drawable.ic_delete)
                 setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             }
-            menu.add(0, M_OPEN_OTHER, 2, R.string.open_on_other_account)
-            menu.add(0, M_LEAVE, 3, R.string.leave_chat)
+            menu.add(0, M_ARCHIVE, 2, R.string.archive_chat)
+            menu.add(0, M_PIN, 3, R.string.pin_chat)
+            menu.add(0, M_OPEN_OTHER, 4, R.string.open_on_other_account)
+            menu.add(0, M_LEAVE, 5, R.string.leave_chat)
             return true
         }
 
@@ -510,6 +551,11 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
             menu.findItem(M_MUTE)?.apply {
                 setTitle(if (unmuting) R.string.unmute_chat else R.string.mute_chat)
                 setIcon(if (unmuting) null else getDrawable(R.drawable.ic_mute))
+            }
+            menu.findItem(M_ARCHIVE)?.setTitle(if (showArchived) R.string.unarchive_chat else R.string.archive_chat)
+            menu.findItem(M_PIN)?.apply {
+                isVisible = !showArchived
+                setTitle(if (chats.all { it.pinned }) R.string.unpin_chat else R.string.pin_chat)
             }
             menu.findItem(M_OPEN_OTHER)?.isVisible = chats.size == 1 && !chats[0].isGroup
             menu.findItem(M_LEAVE)?.apply {
@@ -526,6 +572,15 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
                 M_MUTE -> {
                     val mute = !chats.all { it.muted }
                     for (chat in chats) if (chat.muted != mute) Bridge.setMuted(chat.id, mute)
+                    mode.finish()
+                }
+                M_ARCHIVE -> {
+                    for (chat in chats) Bridge.setArchived(chat.id, !showArchived)
+                    mode.finish()
+                }
+                M_PIN -> {
+                    val pin = !chats.all { it.pinned }
+                    for (chat in chats) if (chat.pinned != pin) Bridge.setPinned(chat.id, pin)
                     mode.finish()
                 }
                 M_DELETE -> showDeleteChatDialog(chats)

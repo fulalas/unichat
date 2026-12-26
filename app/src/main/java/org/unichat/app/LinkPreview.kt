@@ -73,7 +73,7 @@ object LinkPreview {
         request(ctx, url) {}
     }
 
-    fun outgoing(text: String): org.unichat.wmbridge.Preview? {
+    fun outgoing(text: String): org.json.JSONObject? {
         val url = firstUrl(text) ?: return null
         val latch = java.util.concurrent.CountDownLatch(1)
         val result = java.util.concurrent.atomic.AtomicReference<Row?>()
@@ -81,15 +81,15 @@ object LinkPreview {
         latch.await(SEND_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
         val row = result.get()?.takeIf { it.hasPreview } ?: return null
         val thumb = thumbnail(row)
-        return org.unichat.wmbridge.Preview().apply {
-            this.url = matchedUrl(text, row.url)
-            title = row.title.ifEmpty { row.site }
-            description = row.description
-            thumbnail = thumb.small
-            image = thumb.full
-            width = thumb.width.toLong()
-            height = thumb.height.toLong()
-        }
+        return Rpc.params(
+            "url" to matchedUrl(text, row.url),
+            "title" to row.title.ifEmpty { row.site },
+            "description" to row.description,
+            "thumbnail" to thumb.small,
+            "image" to thumb.full,
+            "width" to thumb.width,
+            "height" to thumb.height,
+        )
     }
 
     private fun matchedUrl(text: String, url: String): String {

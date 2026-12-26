@@ -215,6 +215,12 @@
     <string name="mute_chat">Dempen</string>
     <string name="unmute_chat">Dempen opheffen</string>
     <string name="mute_not_synced">Het dempen is niet gesynchroniseerd — op je andere apparaten geldt het misschien niet</string>
+    <string name="archived">Gearchiveerd</string>
+    <string name="archive_chat">Archiveren</string>
+    <string name="unarchive_chat">Dearchiveren</string>
+    <string name="pin_chat">Vastzetten</string>
+    <string name="unpin_chat">Losmaken</string>
+    <string name="chat_change_not_synced">Wijziging kon niet worden gesynchroniseerd — mogelijk geldt die niet op je andere apparaten</string>
     <string name="delete_chat_title">Deze chat verwijderen?</string>
     <string name="delete_chats_title">%1$d chats verwijderen?</string>
     <string name="delete_chat_media">Ook gedownloade media verwijderen</string>

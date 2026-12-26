@@ -67,6 +67,10 @@ object Thumbs {
     private fun file(ctx: Context, chatId: String, msgId: String): File =
         File(dir(ctx), (chatId + "_" + msgId).replace(UNSAFE_FILE_CHARS, "_") + ".jpg")
 
+    fun rename(ctx: Context, chatId: String, fromId: String, toId: String) {
+        file(ctx, chatId, fromId).renameTo(file(ctx, chatId, toId))
+    }
+
     fun store(ctx: Context, chatId: String, msgId: String, data: ByteArray) {
         if (data.isEmpty()) return
         val out = file(ctx, chatId, msgId)

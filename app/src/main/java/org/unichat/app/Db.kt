@@ -19,6 +19,7 @@ data class ChatRow(
     val muted: Boolean = false,
     val transientState: String = "",
     val online: Boolean = false,
+    val pinned: Boolean = false,
 )
 
 data class MessageRow(
@@ -121,8 +122,13 @@ const val UNDECRYPTABLE_TYPE = "undecryptable"
 
 const val UNSUPPORTED_TYPE = "unsupported"
 
+const val ALBUM_SEP = '~'
+
 fun albumParentId(msgId: String): String? =
-    msgId.substringBeforeLast('-', "").takeIf { it.isNotEmpty() && msgId.substringAfterLast('-').toIntOrNull() != null }
+    msgId.substringBeforeLast(ALBUM_SEP, "")
+        .takeIf { it.isNotEmpty() && msgId.substringAfterLast(ALBUM_SEP).toIntOrNull() != null }
+
+fun baseMessageId(msgId: String): String = albumParentId(msgId) ?: msgId
 
 const val CALL_LOG_TYPE = "call_log"
 
@@ -211,7 +217,7 @@ fun reactionPreview(
     else ctx.getString(R.string.reacted_to, who, shown, quoted)
 }
 
-class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
+class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 52) {
 
     private val ctx: Context = context.applicationContext
 
@@ -254,7 +260,21 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
 
         private const val CREATE_REFETCHED =
             "CREATE TABLE IF NOT EXISTS refetched(" +
-                "chat_id TEXT NOT NULL, msg_id TEXT NOT NULL, PRIMARY KEY(chat_id, msg_id))"
+                "chat_id TEXT NOT NULL, msg_id TEXT NOT NULL, at INTEGER NOT NULL DEFAULT 0, " +
+                "PRIMARY KEY(chat_id, msg_id))"
+
+        private const val CREATE_WA_ANCHORS =
+            "CREATE TABLE IF NOT EXISTS wa_anchors(chat_id TEXT PRIMARY KEY, msg_id TEXT NOT NULL, " +
+                "sender_id TEXT NOT NULL, from_me INTEGER NOT NULL, ts INTEGER NOT NULL)"
+
+        private const val CREATE_WA_GAPS =
+            "CREATE TABLE IF NOT EXISTS wa_gaps(chat_id TEXT PRIMARY KEY, msg_id TEXT NOT NULL, " +
+                "sender_id TEXT NOT NULL, from_me INTEGER NOT NULL, ts INTEGER NOT NULL, " +
+                "floor INTEGER NOT NULL, resumes INTEGER NOT NULL DEFAULT 0)"
+
+        private const val NOT_REFETCHED =
+            "NOT EXISTS(SELECT 1 FROM refetched r WHERE r.chat_id=m.chat_id AND r.msg_id=m.id " +
+                "AND r.at>strftime('%s','now')-86400)"
 
         private const val CREATE_UNSUPPORTED_INDEX =
             "CREATE INDEX IF NOT EXISTS idx_msg_unsupported ON messages(chat_id, time_sent) " +
@@ -343,7 +363,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
             "CREATE TABLE chats(" +
                 "id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT ''," +
                 "archived INTEGER NOT NULL DEFAULT 0, last_time INTEGER NOT NULL DEFAULT 0," +
-                "muted INTEGER NOT NULL DEFAULT 0," +
+                "muted INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0," +
                 "react_text TEXT NOT NULL DEFAULT '', react_time INTEGER NOT NULL DEFAULT 0)"
         )
         db.execSQL(
@@ -391,6 +411,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
         db.execSQL(CREATE_SERVER_ID_INDEX)
         db.execSQL(CREATE_REFETCHED)
         db.execSQL(CREATE_UNSUPPORTED_INDEX)
+        db.execSQL(CREATE_WA_ANCHORS)
+        db.execSQL(CREATE_WA_GAPS)
     }
 
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -610,6 +632,37 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
             db.execSQL(CREATE_REFETCHED)
             db.execSQL(CREATE_UNSUPPORTED_INDEX)
         }
+        if (oldVersion < 52) {
+            db.migrateAlbumSeparator()
+            db.addColumnIfMissing("chats", "pinned", "INTEGER NOT NULL DEFAULT 0")
+            db.addColumnIfMissing("refetched", "at", "INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(CREATE_WA_ANCHORS)
+            db.execSQL(CREATE_WA_GAPS)
+        }
+    }
+
+    private fun SQLiteDatabase.migrateAlbumSeparator() {
+        val renames = ArrayList<Array<String>>()
+        rawQuery("SELECT chat_id, id FROM messages WHERE id LIKE '%-%'", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(1)
+                val parent = id.substringBeforeLast('-', "")
+                val n = id.substringAfterLast('-')
+                if (parent.isNotEmpty() && n.toIntOrNull() != null) {
+                    renames.add(arrayOf(c.getString(0), id, parent, "$parent$ALBUM_SEP$n"))
+                }
+            }
+        }
+        for ((chatId, oldId, parent, newId) in renames) {
+            val hasParent = rawQuery(
+                "SELECT 1 FROM messages WHERE chat_id=? AND id=?", arrayOf(chatId, parent)
+            ).use { it.moveToFirst() }
+            if (!hasParent) continue
+            moveMessageId(chatId, oldId, newId)
+            execSQL("UPDATE OR IGNORE revoked_messages SET id=? WHERE chat_id=? AND id=?", arrayOf(newId, chatId, oldId))
+            execSQL("UPDATE scroll SET msg_id=? WHERE chat_id=? AND msg_id=?", arrayOf(newId, chatId, oldId))
+            Thumbs.rename(ctx, chatId, oldId, newId)
+        }
     }
 
     private fun <T> queryList(sql: String, args: Array<String>?, map: (Cursor) -> T): List<T> {
@@ -688,14 +741,15 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
         return true
     }
 
-    fun upsertChat(id: String, name: String, archived: Boolean, lastTime: Long) {
+    fun upsertChat(id: String, name: String, archived: Boolean?, lastTime: Long) {
         if (suppressed(id, lastTime)) return
         writableDatabase.execSQL(
             "INSERT INTO chats(id, name, archived, last_time) VALUES(?,?,?,?) " +
                 "ON CONFLICT(id) DO UPDATE SET " +
                 "name=CASE WHEN excluded.name!='' THEN excluded.name ELSE name END," +
-                "archived=excluded.archived, last_time=max(last_time, excluded.last_time)",
-            arrayOf<Any?>(id, name, if (archived) 1 else 0, lastTime)
+                (if (archived == null) "" else "archived=excluded.archived, ") +
+                "last_time=max(last_time, excluded.last_time)",
+            arrayOf<Any?>(id, name, if (archived == true) 1 else 0, lastTime)
         )
     }
 
@@ -719,8 +773,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
                     "name=CASE WHEN name='' THEN (SELECT name FROM chats WHERE id=?) ELSE name END," +
                     "last_time=max(last_time,(SELECT last_time FROM chats WHERE id=?))," +
                     "muted=max(muted,(SELECT muted FROM chats WHERE id=?))," +
-                    "archived=max(archived,(SELECT archived FROM chats WHERE id=?)) WHERE id=?",
-                arrayOf(fromId, fromId, fromId, fromId, toId)
+                    "archived=max(archived,(SELECT archived FROM chats WHERE id=?))," +
+                    "pinned=max(pinned,(SELECT pinned FROM chats WHERE id=?)) WHERE id=?",
+                arrayOf(fromId, fromId, fromId, fromId, fromId, toId)
             )
             db.execSQL("DELETE FROM chats WHERE id=?", arrayOf(fromId))
             db.setTransactionSuccessful()
@@ -820,6 +875,11 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
         )
     }
 
+    fun deleteMessageWithParts(chatId: String, msgId: String) = writableDatabase.transact {
+        for ((id, _) in albumParts(chatId, msgId)) deleteMessage(chatId, id)
+        deleteMessage(chatId, msgId)
+    }
+
     fun deleteMessage(chatId: String, msgId: String) = writableDatabase.transact {
         Thumbs.discard(ctx, chatId, msgId)
         execSQL("DELETE FROM messages WHERE chat_id=? AND id=?", arrayOf(chatId, msgId))
@@ -833,8 +893,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
             "UPDATE chats SET last_time=? WHERE id=? AND last_time>?",
             arrayOf<Any?>(newest, chatId, newest)
         )
-        val parent = msgId.substringBeforeLast('-', "")
-        if (parent.toLongOrNull() != null && msgId.substringAfterLast('-').toIntOrNull() != null) {
+        val parent = albumParentId(msgId)
+        if (parent?.toLongOrNull() != null) {
             execSQL(
                 "UPDATE messages SET caption_locked=1 WHERE chat_id=? AND id=?",
                 arrayOf(chatId, parent)
@@ -874,6 +934,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
                 execSQL("DELETE FROM messages WHERE chat_id=?", arrayOf(chatId))
                 for (t in MESSAGE_SIDE_TABLES) execSQL("DELETE FROM $t WHERE chat_id=?", arrayOf(chatId))
                 execSQL("DELETE FROM chats WHERE id=?", arrayOf(chatId))
+                execSQL("DELETE FROM wa_anchors WHERE chat_id=?", arrayOf(chatId))
+                execSQL("DELETE FROM wa_gaps WHERE chat_id=?", arrayOf(chatId))
                 execSQL(
                     "INSERT INTO deleted_chats(id, deleted_at) VALUES(?,?) " +
                         "ON CONFLICT(id) DO UPDATE SET deleted_at=excluded.deleted_at",
@@ -902,12 +964,50 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
         )
     }
 
+    fun isPinned(chatId: String): Boolean = queryFirst(
+        "SELECT pinned FROM chats WHERE id=?", arrayOf(chatId)
+    ) { it.getInt(0) != 0 } ?: false
+
+    fun isArchived(chatId: String): Boolean = queryFirst(
+        "SELECT archived FROM chats WHERE id=?", arrayOf(chatId)
+    ) { it.getInt(0) != 0 } ?: false
+
+    class ChatFlags(val chatId: String, val archived: Boolean, val muted: Boolean, val pinned: Boolean)
+
+    fun applyChatFlags(flags: List<ChatFlags>): Pair<Boolean, List<String>> {
+        var changed = false
+        val missing = ArrayList<String>()
+        writableDatabase.transact {
+            compileStatement(
+                "UPDATE chats SET archived=?1, muted=?2, pinned=?3 WHERE id=?4 " +
+                    "AND (archived!=?1 OR muted!=?2 OR pinned!=?3)"
+            ).use { stmt ->
+                for (f in flags) {
+                    if (!chatExists(this, f.chatId)) { missing.add(f.chatId); continue }
+                    stmt.bindLong(1, if (f.archived) 1 else 0)
+                    stmt.bindLong(2, if (f.muted) 1 else 0)
+                    stmt.bindLong(3, if (f.pinned) 1 else 0)
+                    stmt.bindString(4, f.chatId)
+                    if (stmt.executeUpdateDelete() > 0) changed = true
+                }
+            }
+        }
+        return changed to missing
+    }
+
+    fun setPinned(chatId: String, pinned: Boolean) {
+        writableDatabase.execSQL(
+            "UPDATE chats SET pinned=?1 WHERE id=?2 AND pinned!=?1",
+            arrayOf<Any?>(if (pinned) 1 else 0, chatId)
+        )
+    }
+
     fun isSelfContact(id: String): Boolean = queryFirst(
         "SELECT is_self FROM contacts WHERE id=?", arrayOf(id)
     ) { it.getInt(0) != 0 } ?: false
 
-    fun isMuted(chatId: String): Boolean = queryFirst(
-        "SELECT muted FROM chats WHERE id=?", arrayOf(chatId)
+    fun isSilenced(chatId: String): Boolean = queryFirst(
+        "SELECT muted OR archived FROM chats WHERE id=?", arrayOf(chatId)
     ) { it.getInt(0) != 0 } ?: false
 
     fun mutedFlags(): Map<String, Boolean> =
@@ -992,15 +1092,20 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
     ) { it.getString(0) }
 
     fun unsupportedToRefetch(chatId: String, limit: Int): List<Pair<String, String>> = queryList(
-        "SELECT id, sender_id FROM messages m WHERE chat_id=? AND msg_type='$UNSUPPORTED_TYPE' " +
-            "AND NOT EXISTS(SELECT 1 FROM refetched r WHERE r.chat_id=m.chat_id AND r.msg_id=m.id) " +
-            "ORDER BY time_sent DESC LIMIT ?",
+        "SELECT id, sender_id, time_sent FROM messages m WHERE chat_id=?1 " +
+            "AND msg_type='$UNSUPPORTED_TYPE' AND $NOT_REFETCHED " +
+            "UNION ALL SELECT id, sender_id, time_sent FROM messages m WHERE chat_id=?1 " +
+            "AND msg_type='contact' AND (text='' OR file_id='') AND text='' AND $NOT_REFETCHED " +
+            "ORDER BY time_sent DESC LIMIT ?2",
         arrayOf(chatId, limit.toString())
     ) { Pair(it.getString(0), it.getString(1)) }
 
     fun markRefetched(chatId: String, msgIds: Collection<String>) = writableDatabase.transact {
         for (id in msgIds) {
-            execSQL("INSERT OR IGNORE INTO refetched(chat_id, msg_id) VALUES(?,?)", arrayOf(chatId, id))
+            execSQL(
+                "INSERT OR REPLACE INTO refetched(chat_id, msg_id, at) VALUES(?,?,strftime('%s','now'))",
+                arrayOf(chatId, id)
+            )
         }
     }
 
@@ -1077,6 +1182,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
         leftChats.keys.retainAll(queryList("SELECT id FROM left_chats", null) { it.getString(0) }.toSet())
         execSQL("DELETE FROM revoked_messages WHERE ${predicate("chat_id")}")
         execSQL("DELETE FROM scroll WHERE ${predicate("chat_id")}")
+        execSQL("DELETE FROM wa_anchors WHERE ${predicate("chat_id")}")
+        execSQL("DELETE FROM wa_gaps WHERE ${predicate("chat_id")}")
     }
 
     fun clearSignalData() = clearProtocolData { "$it LIKE 'sg:%'" }
@@ -1199,10 +1306,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
 
     private fun albumParts(chatId: String, msgId: String): List<Pair<String, String>> = queryList(
         "SELECT id, file_id FROM messages WHERE chat_id=? AND id>? AND id<?",
-        arrayOf(chatId, "$msgId-", "$msgId.")
+        arrayOf(chatId, "$msgId$ALBUM_SEP", "$msgId\u007f")
     ) { it.getString(0) to it.getString(1) }
         .filter { (id, _) -> albumParentId(id) == msgId }
-        .sortedBy { (id, _) -> id.substringAfterLast('-').toInt() }
+        .sortedBy { (id, _) -> id.substringAfterLast(ALBUM_SEP).toInt() }
 
     fun albumFileIds(chatId: String, msgId: String): List<String> =
         albumParts(chatId, msgId).map { it.second }.filter { it.isNotEmpty() }
@@ -1306,8 +1413,12 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
             repointQuotes(chatId, oldId, newId)
             return@transact
         }
+        moveMessageId(chatId, oldId, newId)
+    }
+
+    private fun SQLiteDatabase.moveMessageId(chatId: String, oldId: String, newId: String) {
         execSQL(
-            "UPDATE messages SET id=? WHERE chat_id=? AND id=?", arrayOf(newId, chatId, oldId)
+            "UPDATE OR IGNORE messages SET id=? WHERE chat_id=? AND id=?", arrayOf(newId, chatId, oldId)
         )
         for (t in MESSAGE_SIDE_TABLES) {
             execSQL(
@@ -1333,7 +1444,14 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
         )
     }
 
-    fun chats(): List<ChatRow> {
+    fun archivedChats(): List<Pair<String, Boolean>> = queryList(
+        "SELECT c.id, c.muted=0 AND EXISTS(SELECT 1 FROM messages " +
+            "WHERE chat_id=c.id AND from_me=0 AND is_read=0) FROM chats c " +
+            "WHERE c.archived=1 AND c.id!='status@broadcast'",
+        emptyArray()
+    ) { it.getString(0) to (it.getInt(1) != 0) }
+
+    fun chats(archived: Boolean?): List<ChatRow> {
         val names = lazy { contactNames() }
         return namePreviewMentions(names, queryList(
             "SELECT c.id," +
@@ -1358,7 +1476,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
                 "COALESCE(rm.text,'') AS reacted_text," +
                 "COALESCE(lm.sender_id,'') AS last_sender," +
                 "COALESCE(sc.name,'') AS last_sender_contact," +
-                "COALESCE(lm.sender_name,'') AS last_sender_name " +
+                "COALESCE(lm.sender_name,'') AS last_sender_name," +
+                "c.pinned " +
                 "FROM chats c LEFT JOIN contacts ct ON ct.id=c.id " +
                 "LEFT JOIN messages lm ON lm.rowid=(" +
                 "SELECT rowid FROM messages WHERE chat_id=c.id " +
@@ -1370,9 +1489,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
                 "SELECT 1 FROM messages WHERE chat_id=c.id AND id=r.msg_id))) " +
                 "ORDER BY r.reacted_at DESC, r.rowid DESC LIMIT 1) " +
                 "LEFT JOIN messages rm ON rm.chat_id=c.id AND rm.id=lr.msg_id " +
-                "WHERE c.archived=0 AND c.id!='status@broadcast' " +
-                "ORDER BY c.last_time DESC",
-            null
+                "WHERE ${if (archived == null) "" else "c.archived=${if (archived) 1 else 0} AND "}" +
+                "c.id!='status@broadcast' ORDER BY c.pinned DESC, c.last_time DESC",
+            emptyArray()
         ) {
             val isGroup = it.getInt(7) != 0
             val lastType = it.getString(2)
@@ -1404,7 +1523,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
                 lastRead = it.getInt(9) != 0,
                 lastFailed = it.getInt(10) != 0,
                 lastPending = it.getInt(11) != 0,
-                muted = it.getInt(12) != 0
+                muted = it.getInt(12) != 0,
+                pinned = it.getInt(20) != 0,
             )
         })
     }
@@ -1708,12 +1828,85 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 51) {
     fun oldestMessage(chatId: String): MessageRow? =
         oneMessage(chatId, "time_sent>0 AND $REMOTE_ONLY", "time_sent ASC")
 
+    fun newestSentMessage(chatId: String): MessageRow? = oneMessage(
+        chatId,
+        "time_sent>0 AND $REMOTE_ONLY AND send_pending=0 AND send_failed=0 AND id NOT LIKE 'local:%' " +
+            "AND msg_type NOT IN (${EVENT_TYPES.joinToString(",") { "'$it'" }})",
+        "time_sent DESC, rowid DESC",
+    )
+
     fun newestMessage(chatId: String): MessageRow? =
         oneMessage(chatId, "time_sent>0 AND $REMOTE_ONLY", "time_sent DESC, rowid DESC")
 
     fun messageCount(chatId: String): Int = queryFirst(
         "SELECT COUNT(*) FROM messages WHERE chat_id=?", arrayOf(chatId)
     ) { it.getInt(0) } ?: 0
+
+    class MsgRef(val id: String, val senderId: String, val fromMe: Boolean, val ts: Long)
+
+    class Gap(val chatId: String, val anchor: MsgRef, val floor: Long, val resumes: Int)
+
+    fun saveAnchor(chatId: String, a: MsgRef) = writableDatabase.execSQL(
+        "INSERT INTO wa_anchors(chat_id, msg_id, sender_id, from_me, ts) VALUES(?,?,?,?,?) " +
+            "ON CONFLICT(chat_id) DO UPDATE SET msg_id=excluded.msg_id, sender_id=excluded.sender_id, " +
+            "from_me=excluded.from_me, ts=excluded.ts WHERE excluded.ts>wa_anchors.ts",
+        arrayOf<Any?>(chatId, a.id, a.senderId, if (a.fromMe) 1 else 0, a.ts)
+    )
+
+    fun anchor(chatId: String): MsgRef? = queryFirst(
+        "SELECT msg_id, sender_id, from_me, ts FROM wa_anchors WHERE chat_id=?", arrayOf(chatId)
+    ) { MsgRef(it.getString(0), it.getString(1), it.getInt(2) != 0, it.getLong(3)) }
+
+    fun newestTime(chatId: String): Long = queryFirst(
+        "SELECT COALESCE(max(time_sent),0) FROM messages WHERE chat_id=?", arrayOf(chatId)
+    ) { it.getLong(0) } ?: 0
+
+    class Behind(val chatId: String, val newest: Long, val lastTime: Long)
+
+    private fun behindQuery(where: String) =
+        "SELECT id, newest, last_time FROM (SELECT c.id, c.last_time, " +
+            "COALESCE((SELECT max(time_sent) FROM messages WHERE chat_id=c.id),0) AS newest " +
+            "FROM chats c WHERE $where) WHERE last_time>newest+60"
+
+    fun behindFloor(chatId: String): Long? =
+        queryFirst(behindQuery("c.id=?"), arrayOf(chatId)) { it.getLong(1) }
+
+    fun behindChats(): List<Behind> = queryList(
+        behindQuery(
+            "c.id NOT LIKE 'tg:%' AND c.id NOT LIKE 'sg:%' AND c.id NOT LIKE '%@newsletter' " +
+                "AND c.id!='status@broadcast'"
+        ),
+        null
+    ) { Behind(it.getString(0), it.getLong(1), it.getLong(2)) }
+
+    fun openGap(chatId: String, a: MsgRef, floor: Long) = writableDatabase.execSQL(
+        "INSERT INTO wa_gaps(chat_id, msg_id, sender_id, from_me, ts, floor) VALUES(?,?,?,?,?,?) " +
+            "ON CONFLICT(chat_id) DO UPDATE SET floor=min(floor, excluded.floor), resumes=0, " +
+            "msg_id=CASE WHEN excluded.ts>ts THEN excluded.msg_id ELSE msg_id END, " +
+            "sender_id=CASE WHEN excluded.ts>ts THEN excluded.sender_id ELSE sender_id END, " +
+            "from_me=CASE WHEN excluded.ts>ts THEN excluded.from_me ELSE from_me END, " +
+            "ts=max(ts, excluded.ts)",
+        arrayOf<Any?>(chatId, a.id, a.senderId, if (a.fromMe) 1 else 0, a.ts, floor)
+    )
+
+    fun gap(chatId: String): Gap? = queryFirst(
+        "SELECT msg_id, sender_id, from_me, ts, floor, resumes FROM wa_gaps WHERE chat_id=?", arrayOf(chatId)
+    ) { Gap(chatId, MsgRef(it.getString(0), it.getString(1), it.getInt(2) != 0, it.getLong(3)), it.getLong(4), it.getInt(5)) }
+
+    fun gaps(): List<Gap> = queryList(
+        "SELECT chat_id, msg_id, sender_id, from_me, ts, floor, resumes FROM wa_gaps", null
+    ) { Gap(it.getString(0), MsgRef(it.getString(1), it.getString(2), it.getInt(3) != 0, it.getLong(4)), it.getLong(5), it.getInt(6)) }
+
+    fun moveGap(chatId: String, a: MsgRef) = writableDatabase.execSQL(
+        "UPDATE wa_gaps SET msg_id=?, sender_id=?, from_me=?, ts=? WHERE chat_id=?",
+        arrayOf<Any?>(a.id, a.senderId, if (a.fromMe) 1 else 0, a.ts, chatId)
+    )
+
+    fun resumeGap(chatId: String) =
+        writableDatabase.execSQL("UPDATE wa_gaps SET resumes=resumes+1 WHERE chat_id=?", arrayOf(chatId))
+
+    fun closeGap(chatId: String) =
+        writableDatabase.execSQL("DELETE FROM wa_gaps WHERE chat_id=?", arrayOf(chatId))
 
     fun hasMessage(chatId: String, msgId: String): Boolean = queryFirst(
         "SELECT 1 FROM messages WHERE chat_id=? AND id=? LIMIT 1", arrayOf(chatId, msgId)

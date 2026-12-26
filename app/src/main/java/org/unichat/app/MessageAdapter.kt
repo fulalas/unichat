@@ -1232,6 +1232,10 @@ object ImageLoader {
         }
         val prev = imageView.tag as? Tag
         imageView.tag = Tag(path, rowKey(msg))
+        if (sticker && path.endsWith(".tgs")) {
+            if (prev?.path != path || imageView.drawable !is com.airbnb.lottie.LottieDrawable) loadLottie(path, imageView)
+            return
+        }
         if (path.isEmpty()) {
             clearAnimating(imageView)
             applyBounds(imageView, 0, 0, sticker)
@@ -1305,7 +1309,7 @@ object ImageLoader {
                     main.post { deliverBitmap(path, ready) }
                     return@execute
                 }
-                if (video) {
+                if (video && !GifVideo.isGif(path)) {
                     val frame = videoFrame(path, targetPx) ?: return@execute
                     cache.put(path, frame)
                     delivering = true
@@ -1362,9 +1366,33 @@ object ImageLoader {
 
     fun clearAnimating(imageView: ImageView) {
         val d = imageView.drawable
-        if (d is AnimatedImageDrawable) {
-            d.stop()
+        if (d is AnimatedImageDrawable || d is com.airbnb.lottie.LottieDrawable) {
+            (d as android.graphics.drawable.Animatable).stop()
             imageView.setImageDrawable(null)
+        }
+    }
+
+    private val lottieCache = LruCache<String, com.airbnb.lottie.LottieComposition>(8)
+
+    private fun loadLottie(path: String, imageView: ImageView) {
+        val px = AvatarLoader.dp(imageView, 160)
+        val show = { comp: com.airbnb.lottie.LottieComposition ->
+            clearAnimating(imageView)
+            applyBounds(imageView, px, px, true)
+            val d = com.airbnb.lottie.LottieDrawable()
+            d.composition = comp
+            d.repeatCount = com.airbnb.lottie.LottieDrawable.INFINITE
+            imageView.setImageDrawable(d)
+            d.playAnimation()
+        }
+        lottieCache.get(path)?.let { show(it); return }
+        clearAnimating(imageView)
+        applyBounds(imageView, 0, 0, true)
+        imageView.setImageResource(R.drawable.image_placeholder)
+        val stream = runCatching { java.util.zip.GZIPInputStream(File(path).inputStream()) }.getOrNull() ?: return
+        com.airbnb.lottie.LottieCompositionFactory.fromJsonInputStream(stream, path).addListener { comp ->
+            lottieCache.put(path, comp)
+            if (stillOn(imageView, path)) show(comp)
         }
     }
 

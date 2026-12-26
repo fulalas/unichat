@@ -309,10 +309,19 @@ private const val UNREAD_REACTION_PAGE = 100
 
     private fun onReady() = pager.execute {
         fetchMe()
+        keepChatsArchived()
         var pages = 20
         while (pages-- > 0) {
             request(JSONObject().put("@type", "loadChats").put("limit", 100)) ?: break
         }
+    }
+
+    private fun keepChatsArchived() {
+        val settings = request(JSONObject().put("@type", "getArchiveChatListSettings")) ?: return
+        if (settings.optBoolean("keep_unmuted_chats_archived")) return
+        settings.remove("@extra")
+        settings.put("keep_unmuted_chats_archived", true)
+        request(JSONObject().put("@type", "setArchiveChatListSettings").put("settings", settings))
     }
 
     private fun onUpdate(obj: JSONObject) {
@@ -443,17 +452,19 @@ private const val UNREAD_REACTION_PAGE = 100
             }
             "updateChatPosition" -> {
                 val p = obj.getJSONObject("position")
+                val raw = obj.getLong("chat_id")
                 val present = p.optString("order", "0") != "0"
-                if (present) listed.add(obj.getLong("chat_id"))
+                if (present) listed.add(raw)
                 val archived = when (p.getJSONObject("list").optString("@type")) {
                     "chatListArchive" -> present
                     "chatListMain" -> if (present) false else {
-                        checkChatGone(obj.getLong("chat_id"))
+                        checkChatGone(raw)
                         return
                     }
                     else -> return
                 }
-                Bridge.db.setArchived(idFor(obj.getLong("chat_id")), archived)
+                if (present) Bridge.db.setPinned(idFor(raw), p.optBoolean("is_pinned"))
+                Bridge.db.setArchived(idFor(raw), archived)
                 Bridge.notifyChatsChanged()
             }
             "updateFile" -> onFile(obj.getJSONObject("file"))
@@ -489,11 +500,14 @@ private const val UNREAD_REACTION_PAGE = 100
         val id = idFor(raw)
         val title = chat.optString("title")
         var archived = false
+        var pinned = false
         chat.optJSONArray("positions")?.let { positions ->
             if (positions.length() > 0) listed.add(raw)
             for (i in 0 until positions.length()) {
                 val p = positions.getJSONObject(i)
-                if (p.getJSONObject("list").optString("@type") == "chatListArchive") archived = true
+                val list = p.getJSONObject("list").optString("@type")
+                if (list == "chatListArchive") archived = true
+                if (p.optBoolean("is_pinned") && (list == "chatListArchive" || list == "chatListMain")) pinned = true
             }
         }
         readInbox[raw] = chat.optLong("last_read_inbox_message_id")
@@ -502,6 +516,7 @@ private const val UNREAD_REACTION_PAGE = 100
         Bridge.db.upsertChat(id, title, archived, last?.optLong("date") ?: 0)
         val muted = chat.optJSONObject("notification_settings")?.optInt("mute_for", 0) ?: 0
         Bridge.db.setMuted(id, muted > 0)
+        Bridge.db.setPinned(id, pinned)
         last?.let { storeMessage(it) }
         if (chat.optInt("unread_reaction_count") > 0) fetchUnreadReactions(id)
         val type = chat.optJSONObject("type")?.optString("@type") ?: ""
@@ -603,8 +618,11 @@ private const val UNREAD_REACTION_PAGE = 100
             }
             "messageSticker" -> {
                 val sticker = content.getJSONObject("sticker")
-                if (sticker.optJSONObject("format")?.optString("@type") == "stickerFormatWebp") {
+                val format = sticker.optJSONObject("format")?.optString("@type")
+                if (format == "stickerFormatWebp" || format == "stickerFormatTgs") {
                     msgType = "sticker"
+                } else if (format == "stickerFormatWebm") {
+                    msgType = "gif"
                 } else {
                     fileId = ""
                     val emoji = sticker.optString("emoji").ifEmpty { "🩹" }
@@ -1033,6 +1051,30 @@ private const val UNREAD_REACTION_PAGE = 100
         if (preview) Bridge.notifyChatsChanged()
         return true
     }
+
+    fun reactionChoices(chatId: String, msgId: String): List<String>? {
+        val mid = msgId.toLongOrNull() ?: return null
+        if (!ready) return null
+        val answer = request(
+            JSONObject().put("@type", "getMessageAvailableReactions")
+                .put("chat_id", chatIdOf(chatId)).put("message_id", mid).put("row_size", 8),
+            timeoutMs = 3_000,
+        ) ?: return null
+        val out = LinkedHashSet<String>()
+        for (key in listOf("top_reactions", "recent_reactions", "popular_reactions")) {
+            val arr = answer.optJSONArray(key) ?: continue
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONObject(i) ?: continue
+                if (r.optBoolean("needs_premium")) continue
+                val type = r.optJSONObject("type") ?: continue
+                if (type.optString("@type") != "reactionTypeEmoji") continue
+                type.optString("emoji").takeIf { it.isNotEmpty() }?.let { out.add(it) }
+            }
+        }
+        return out.take(MAX_REACTION_CHOICES)
+    }
+
+    private const val MAX_REACTION_CHOICES = 8
 
     fun reactionSenders(chatId: String, msgId: String): List<Pair<String, String>> {
         val mid = msgId.toLongOrNull() ?: return emptyList()
@@ -1858,6 +1900,22 @@ private const val UNREAD_REACTION_PAGE = 100
         Bridge.notifyChatsChanged()
     }
 
+    private fun chatList(archived: Boolean): JSONObject =
+        JSONObject().put("@type", if (archived) "chatListArchive" else "chatListMain")
+
+    fun setArchived(chatId: String, archived: Boolean): Boolean = request(
+        JSONObject().put("@type", "addChatToList")
+            .put("chat_id", chatIdOf(chatId))
+            .put("chat_list", chatList(archived))
+    ) != null
+
+    fun setPinned(chatId: String, pinned: Boolean): Boolean = request(
+        JSONObject().put("@type", "toggleChatIsPinned")
+            .put("chat_list", chatList(Bridge.db.isArchived(chatId)))
+            .put("chat_id", chatIdOf(chatId))
+            .put("is_pinned", pinned)
+    ) != null
+
     fun setMuted(chatId: String, muted: Boolean) = executor.execute {
         Bridge.db.setMuted(chatId, muted)
         send(
@@ -2215,9 +2273,9 @@ private const val UNREAD_REACTION_PAGE = 100
         return true
     }
 
-    fun seekMessage(chatId: String, targetId: String, fromId: String, maxPages: Int) {
+    fun seekMessage(chatId: String, targetId: String, maxPages: Int) {
         pager.execute {
-            var anchor = fromId.toLongOrNull() ?: 0L
+            var anchor = Bridge.db.oldestMessage(chatId)?.id?.let(::baseMessageId)?.toLongOrNull() ?: 0L
             var pages = maxPages
             while (pages-- > 0) {
                 if (Bridge.db.hasMessage(chatId, targetId)) {

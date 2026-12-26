@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -16,19 +15,20 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 )
 
-func reactionCountsText(counts map[string]int) string {
-	keys := make([]string, 0, len(counts))
+type reactionCount struct {
+	Emoji string `json:"emoji"`
+	Count int    `json:"count"`
+}
+
+func reactionCounts(counts map[string]int) []reactionCount {
+	out := make([]reactionCount, 0, len(counts))
 	for emoji, n := range counts {
 		if emoji != "" && n > 0 {
-			keys = append(keys, emoji)
+			out = append(out, reactionCount{emoji, n})
 		}
 	}
-	sort.Slice(keys, func(i, j int) bool { return counts[keys[i]] > counts[keys[j]] })
-	parts := make([]string, 0, len(keys))
-	for _, emoji := range keys {
-		parts = append(parts, fmt.Sprintf("%s=%d", emoji, counts[emoji]))
-	}
-	return strings.Join(parts, ",")
+	sort.Slice(out, func(i, j int) bool { return out[i].Count > out[j].Count })
+	return out
 }
 
 func emitNewsletterMessage(c *conn, jid types.JID, m *types.NewsletterMessage, isHistory bool) {
@@ -50,7 +50,7 @@ func emitNewsletterMessage(c *conn, jid types.JID, m *types.NewsletterMessage, i
 	}
 	if m.ReactionCounts != nil {
 		c.listener.OnReactionCounts(chatId, m.MessageID, int64(m.MessageServerID),
-			reactionCountsText(m.ReactionCounts))
+			reactionCounts(m.ReactionCounts))
 	}
 }
 
@@ -60,7 +60,7 @@ func handleNewsletterLiveUpdate(c *conn, evt *events.NewsletterLiveUpdate) {
 	}
 }
 
-func FetchNewsletterPage(connId int, chatId string, before int64, count int) int {
+func fetchNewsletterPage(connId int, chatId string, before int64, count int) int {
 	c, jid, ok := waChat(connId, chatId, types.NewsletterServer)
 	if !ok {
 		return -1
@@ -81,7 +81,7 @@ func FetchNewsletterPage(connId int, chatId string, before int64, count int) int
 	return len(msgs)
 }
 
-func NewsletterOpen(connId int, chatId string) int64 {
+func newsletterOpen(connId int, chatId string) int64 {
 	c, jid, ok := waChat(connId, chatId, types.NewsletterServer)
 	if !ok {
 		return 0
@@ -96,7 +96,7 @@ func NewsletterOpen(connId int, chatId string) int64 {
 	return int64(dur.Seconds())
 }
 
-func NewsletterReact(connId int, chatId string, serverId int64, emoji string) bool {
+func newsletterReact(connId int, chatId string, serverId int64, emoji string) bool {
 	c, jid, ok := waChat(connId, chatId, types.NewsletterServer)
 	if !ok || serverId == 0 {
 		return false
@@ -110,21 +110,21 @@ func NewsletterReact(connId int, chatId string, serverId int64, emoji string) bo
 	return true
 }
 
-func ChannelLinkPreview(connId int, link string) string {
+func channelLinkPreview(connId int, link string) *groupLink {
 	c := getConn(connId)
 	if c == nil {
-		return ""
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), newsletterFetchTimeout)
 	defer cancel()
 	meta, err := c.getClient().GetNewsletterInfoWithInvite(ctx, linkCode(link))
 	if err != nil || meta == nil {
-		return ""
+		return nil
 	}
-	return fmt.Sprintf("%s\n%d", meta.ThreadMeta.Name.Text, meta.ThreadMeta.SubscriberCount)
+	return &groupLink{meta.ThreadMeta.Name.Text, meta.ThreadMeta.SubscriberCount}
 }
 
-func FollowChannelLink(connId int, link string) string {
+func followChannelLink(connId int, link string) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -152,7 +152,7 @@ var defaultSyncLimits struct {
 	days, sizeMb *uint32
 }
 
-func SetFullHistoryOnLink(on bool) {
+func setFullHistoryOnLink(on bool) {
 	cfg := store.DeviceProps.HistorySyncConfig
 	defaultSyncLimits.Do(func() {
 		defaultSyncLimits.days, defaultSyncLimits.sizeMb = cfg.FullSyncDaysLimit, cfg.FullSyncSizeMbLimit

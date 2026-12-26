@@ -61,8 +61,8 @@ android {
         applicationId = "org.unichat.app"
         minSdk = 29
         targetSdk = gradle.versions.compileSdk as int
-        versionCode = 442
-        versionName = "0.81.0"
+        versionCode = 444
+        versionName = "0.82.1"
         // Without this, appcompat/material drag in ~70 locales UniChat has no
         // strings for, so an unlisted system language showed translated stock
         // dialog buttons next to an untranslated app.
@@ -119,4 +119,5 @@ dependencies {
     implementation lib('androidx.viewpager2:viewpager2')
     implementation lib('com.google.zxing:core')
     implementation lib('androidx.media3:media3-exoplayer')
+    implementation lib('com.airbnb.android:lottie')
 }

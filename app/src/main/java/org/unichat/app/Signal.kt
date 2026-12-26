@@ -4,10 +4,10 @@ import android.content.Context
 import android.util.Log
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import org.unichat.wmbridge.EventListener
+
 import org.unichat.wmbridge.Wmbridge
 
-object Signal : EventListener {
+object Signal : BridgeListener {
     private const val TAG = "UniChatSg"
     const val PREFIX = "sg:"
 
@@ -31,9 +31,26 @@ object Signal : EventListener {
 
     fun hasSession(): Boolean = linked
 
+    fun sg(method: String, vararg p: Pair<String, Any?>) = Rpc.call(Rpc.SIGNAL, method, Rpc.params(*p))
+
+    private fun errOf(reply: Rpc.Reply) = if (reply.ok) "" else reply.message.ifEmpty { reply.code }
+
+    private fun sessionLinked() = sg("has_session").obj?.optBoolean("linked") == true
+
+    fun send(vararg p: Pair<String, Any?>): String = sg("send", *p).str("message_id")
+
+    @Volatile private var captchaNeeded = false
+
+    @Volatile var windowSeconds = 86_400L
+
+    private fun registerStep(reply: Rpc.Reply): String {
+        if (reply.ok) captchaNeeded = reply.obj?.optBoolean("captcha") == true
+        return errOf(reply)
+    }
+
     fun selfId(): String {
         if (!linked) return ""
-        if (selfIdMemo.isEmpty()) selfIdMemo = Wmbridge.signalSelfID()
+        if (selfIdMemo.isEmpty()) selfIdMemo = sg("self_id").str("user_id")
         return selfIdMemo
     }
 
@@ -48,7 +65,7 @@ object Signal : EventListener {
                 started = false
                 return@execute
             }
-            linked = Wmbridge.signalHasSession()
+            linked = sessionLinked()
             Log.i(TAG, "store ready, linked=$linked")
             if (linked && Prefs.protoEnabled(context, ProtoPicker.SG)) connect()
         }
@@ -57,17 +74,19 @@ object Signal : EventListener {
     fun connect() {
         if (!linked) return
         control.execute {
-            if (!Wmbridge.signalConnect()) return@execute
-            if (Wmbridge.signalSyncContacts()) {
+            val start = sg("start")
+            if (!start.ok) return@execute
+            start.obj?.optLong("edit_window_s")?.takeIf { it > 0 }?.let { windowSeconds = it }
+            if (sg("sync_contacts").obj?.optBoolean("restored") == true) {
                 appContext?.let { Prefs.setSgContactsRestored(it, true) }
             }
             discoverContacts()
         }
     }
 
-    fun startLink() = control.execute { Wmbridge.signalLinkStart("UniChat") }
+    fun startLink() = control.execute { sg("start_link", "name" to "UniChat") }
 
-    fun stopLink() = control.execute { Wmbridge.signalLinkStop() }
+    fun stopLink() = control.execute { sg("stop_link") }
 
     fun refreshContacts() {
         val ctx = appContext ?: return
@@ -88,22 +107,21 @@ object Signal : EventListener {
             if (entries.isEmpty()) return@execute
             val byNumber = entries.associate { PhoneBook.digitsOf(it.number) to it.name }
             namesByNumber = byNumber
-            val csv = byNumber.keys.joinToString(",")
-            val err = Wmbridge.signalDiscoverContacts(csv)
+            val err = errOf(sg("discover_contacts", "phones" to byNumber.keys.toList()))
             if (err.isNotEmpty()) Log.w(TAG, "contact discovery: $err")
         }
     }
 
     @Volatile private var namesByNumber: Map<String, String> = emptyMap()
 
-    fun disconnect() = control.execute { Wmbridge.signalDisconnect() }
+    fun disconnect() = control.execute { sg("disconnect") }
 
 
     fun logout() = control.execute {
         linked = false
         runCatching { ops.submit(Runnable {}).get(5, TimeUnit.SECONDS) }
         runCatching { Io.files.submit(Runnable {}).get(5, TimeUnit.SECONDS) }
-        Wmbridge.signalLogout()
+        sg("logout")
         started = false
         selfIdMemo = ""
         appContext?.let { ctx ->
@@ -134,24 +152,24 @@ object Signal : EventListener {
     }
 
     fun registerStart(number: String, onDone: (String) -> Unit) = control.execute {
-        val err = Wmbridge.signalRegisterStart(number)
+        val err = registerStep(sg("register_start", "phone" to number))
         Bridge.runOnUi { onDone(err) }
     }
 
-    fun needsCaptcha(): Boolean = Wmbridge.signalRegisterNeedsCaptcha()
+    fun needsCaptcha(): Boolean = captchaNeeded
 
     fun registerSubmitCaptcha(token: String, onDone: (String) -> Unit) = control.execute {
-        val err = Wmbridge.signalRegisterSubmitCaptcha(token)
+        val err = registerStep(sg("register_captcha", "token" to token))
         Bridge.runOnUi { onDone(err) }
     }
 
     fun registerRequestCode(onDone: (String) -> Unit) = control.execute {
-        val err = Wmbridge.signalRegisterRequestCode("sms")
+        val err = registerStep(sg("register_request_code", "voice" to false))
         Bridge.runOnUi { onDone(err) }
     }
 
     fun registerSubmitCode(number: String, code: String, onDone: (String) -> Unit) = control.execute {
-        val err = Wmbridge.signalRegisterSubmitCode(number, code)
+        val err = errOf(sg("register_code", "phone" to number, "code" to code))
         if (err.isEmpty()) {
             linked = true
             appContext?.let { Prefs.setSgContactsRestored(it, false) }
@@ -165,23 +183,24 @@ object Signal : EventListener {
     fun myName(): String =
         if (linked) Bridge.db.contactName(selfId()).orEmpty() else ""
 
-    fun myPhone(): String = if (linked) Wmbridge.signalMyPhone() else ""
+    fun myPhone(): String = if (linked) sg("profile").str("phone") else ""
 
     fun fetchAbout(onResult: (String) -> Unit) = control.execute {
-        val about = Wmbridge.signalMyAbout()
+        val about = sg("profile").str("about")
         Bridge.runOnUi { onResult(about) }
     }
 
     fun setProfile(name: String?, about: String?, onResult: (Boolean) -> Unit) = control.execute {
-        val currentName = name ?: Wmbridge.signalMyName()
-        val currentAbout = about ?: Wmbridge.signalMyAbout()
+        val profile = if (name == null || about == null) sg("profile").obj else null
+        val currentName = name ?: profile?.optString("name").orEmpty()
+        val currentAbout = about ?: profile?.optString("about").orEmpty()
         val discoverable = appContext?.let { Prefs.sgDiscoverable(it) } ?: true
-        val ok = Wmbridge.signalSetProfile(currentName, currentAbout, discoverable)
+        val ok = sg("update_profile", "name" to currentName, "about" to currentAbout, "discoverable" to discoverable).ok
         Bridge.runOnUi { onResult(ok) }
     }
 
     fun setDiscoverable(discoverable: Boolean, onResult: (Boolean) -> Unit) = control.execute {
-        val ok = Wmbridge.signalSetDiscoverable(discoverable)
+        val ok = sg("set_discoverable", "enabled" to discoverable).ok
         Bridge.runOnUi { onResult(ok) }
     }
 
@@ -214,7 +233,7 @@ object Signal : EventListener {
     }
 
     fun restoreFromPin(pin: String, onDone: (String) -> Unit) = control.execute {
-        val err = Wmbridge.signalRestoreFromPIN(pin)
+        val err = errOf(sg("restore_pin", "pin" to pin))
         if (err.isEmpty()) {
             appContext?.let { Prefs.setSgContactsRestored(it, true) }
             Bridge.notifyAccountState(ProtoPicker.SG, state)
@@ -223,19 +242,22 @@ object Signal : EventListener {
     }
 
     fun sendLocation(chatId: String, msgId: String, latitude: Double, longitude: Double): String =
-        Wmbridge.signalSendLocation(chatId, msgId, latitude, longitude)
+        send(
+            "chat_id" to chatId, "message_id" to msgId, "file_kind" to "location",
+            "latitude" to latitude, "longitude" to longitude,
+        )
 
     fun sendText(chatId: String, msgId: String, text: String, quoted: MessageRow?): String {
         val (body, styles) = styled(text)
-        return Wmbridge.signalSendTextQuoted(
-            chatId, msgId, body, styles,
-            quoted?.id.orEmpty(), quoted?.text.orEmpty(), quoted?.senderId.orEmpty(),
-            preview(body),
+        return send(
+            "chat_id" to chatId, "message_id" to msgId, "text" to body, "styles" to styles,
+            "quote" to quoted?.let { Rpc.quote(Triple(baseMessageId(it.id), it.text, it.senderId)) },
+            "link_preview" to preview(body),
         )
     }
 
     private fun preview(body: String) =
-        LinkPreview.outgoing(body)?.takeIf { it.url.startsWith("https://") }
+        LinkPreview.outgoing(body)?.takeIf { it.optString("url").startsWith("https://") }
 
     private fun styled(text: String): Pair<String, String> {
         val (plain, marks) = Markup.parse(text)
@@ -246,28 +268,37 @@ object Signal : EventListener {
     }
 
     fun react(msg: MessageRow, emoji: String) =
-        ops { Wmbridge.signalReact(msg.chatId, msg.id, msg.senderId, emoji) }
+        ops {
+            sg("react", "chat_id" to msg.chatId, "message_id" to baseMessageId(msg.id), "sender_id" to msg.senderId, "emoji" to emoji)
+        }
+
+    fun deleteForMe(chatId: String, msgs: List<MessageRow>) {
+        if (!sg("delete_for_me", "chat_id" to chatId, "messages" to msgs.map(Rpc::ref)).ok) {
+            Log.w(TAG, "delete for me not synced for $chatId")
+        }
+    }
 
     fun delete(chatId: String, msgId: String) =
-        ops { Wmbridge.signalDelete(chatId, msgId) }
+        ops { sg("delete_for_everyone", "chat_id" to chatId, "messages" to listOf(Rpc.ref(msgId))) }
 
     fun deleteChat(chatId: String, recent: List<MessageRow>) = ops {
-        val encoded = recent.joinToString("\n") { "${it.senderId}|${it.id}" }
-        if (!Wmbridge.signalDeleteChat(chatId, encoded)) {
+        val refs = recent.map { Rpc.ref(it) }
+        if (!sg("delete_chat", "chat_id" to chatId, "messages" to refs).ok) {
             Bridge.toastUi(R.string.delete_chat_failed)
         }
     }
 
     fun leaveGroup(chatId: String, done: (Boolean) -> Unit) =
-        ops.execute { done(linked && Wmbridge.signalLeaveGroup(chatId)) }
+        ops.execute { done(linked && sg("leave_chat", "chat_id" to chatId).ok) }
 
     fun edit(chatId: String, msgId: String, newText: String, fileId: String): Boolean {
         val (body, styles) = styled(newText)
-        val fileIds =
-            if (fileId.isEmpty()) ""
-            else (listOf(fileId) + Bridge.db.albumFileIds(chatId, msgId)).joinToString("\n")
+        val fileIds = if (fileId.isEmpty()) emptyList() else listOf(fileId) + Bridge.db.albumFileIds(chatId, msgId)
         val preview = if (fileId.isEmpty()) preview(body) else null
-        return Wmbridge.signalEdit(chatId, msgId, body, styles, fileIds, preview)
+        return sg(
+            "edit", "chat_id" to chatId, "message_id" to msgId, "text" to body, "styles" to styles,
+            "handles" to fileIds, "link_preview" to preview,
+        ).ok
     }
 
     fun markChatRead(chatId: String) = ops {
@@ -276,24 +307,32 @@ object Signal : EventListener {
         Bridge.db.markChatRead(chatId)
         Bridge.notifyChatsChanged()
         val ctx = appContext
-        if (latest != null && (ctx == null || Prefs.sgReadReceipts(ctx))) Wmbridge.signalMarkRead(chatId, latest.id)
+        if (latest != null && (ctx == null || Prefs.sgReadReceipts(ctx))) {
+            sg("mark_read", "chat_id" to chatId, "messages" to listOf(Rpc.ref(latest)))
+        }
     }
 
     fun setTyping(chatId: String, typing: Boolean) =
-        ops { Wmbridge.signalSetTyping(chatId, typing) }
+        ops { sg("send_presence", "chat_id" to chatId, "state" to if (typing) "typing" else "paused") }
 
     fun sendAttachment(
         chatId: String, msgId: String, path: String, caption: String, mime: String,
         voiceNote: Boolean = false, gif: Boolean = false,
-    ): String = Wmbridge.signalSendAttachment(chatId, msgId, path, caption, mime, voiceNote, gif)
+    ): String = send(
+        "chat_id" to chatId, "message_id" to msgId, "file_kind" to if (voiceNote) "voice" else "document",
+        "file_path" to path, "text" to caption, "mime" to mime, "animated" to gif,
+    )
 
     fun sendContact(chatId: String, msgId: String, name: String, numbers: List<String>): String =
-        Wmbridge.signalSendContact(chatId, msgId, name, numbers.joinToString(","))
+        send(
+            "chat_id" to chatId, "message_id" to msgId, "file_kind" to "contact",
+            "contact_name" to name, "contact_phones" to numbers,
+        )
 
     fun lookupNumber(number: String): String {
         val digits = PhoneBook.digitsOf(number)
         Bridge.db.chatIdByPhone(digits, PREFIX)?.let { return it }
-        val found = Wmbridge.signalLookupNumber(digits)
+        val found = Rpc.chatForPhone(Rpc.SIGNAL, digits)
         if (found.isEmpty()) return ""
         Log.i(TAG, "number resolved to $found")
         return found
@@ -306,14 +345,14 @@ object Signal : EventListener {
     }
 
     private fun queueDownload(msg: MessageRow) = Io.files.execute {
-        if (linked) Wmbridge.signalDownloadAttachment(msg.chatId, msg.id, msg.fileId)
+        if (linked) sg("download", "chat_id" to msg.chatId, "message_id" to msg.id, "media" to Rpc.params("handle" to msg.fileId))
         else Bridge.onFileTransferDone(msg.chatId, msg.id, "", 3)
     }
 
     override fun onStateChanged(state: String) {
         this.state = state
         if (state == "linked") {
-            linked = Wmbridge.signalHasSession()
+            linked = sessionLinked()
             selfIdMemo = ""
             Bridge.notifyAccountState(ProtoPicker.SG, state)
             connect()
@@ -346,7 +385,7 @@ object Signal : EventListener {
         if (name.isEmpty()) {
             Bridge.db.bumpChat(chatId, lastMessageTime)
         } else {
-            Bridge.db.upsertChat(chatId, name, isArchived, lastMessageTime)
+            Bridge.db.upsertChat(chatId, name, null, lastMessageTime)
         }
         Bridge.notifyChatsChanged()
     }
@@ -375,7 +414,6 @@ object Signal : EventListener {
     override fun onChatState(chatId: String, userId: String, state: String) =
         Bridge.onChatState(chatId, userId, state)
 
-    override fun onCall(callId: String, chatId: String, state: String, reason: String) {}
 
     override fun onLog(level: Long, message: String) {
         when (level) {
@@ -388,8 +426,11 @@ object Signal : EventListener {
     override fun onQrCode(code: String) = Bridge.notifyQrCode(ProtoPicker.SG, code)
     override fun onPairError(code: String) = Bridge.notifyPairError(ProtoPicker.SG, code)
 
-    override fun onPairCode(code: String) {}
     override fun onContactsSynced() = Bridge.notifyChatsChanged()
+
+    override fun onMessageDeletedForMe(chatId: String, msgId: String) =
+        Bridge.onMessageDeletedForMe(chatId, msgId)
+
     override fun onMessageDeleted(chatId: String, msgId: String) {
         if (msgId.isEmpty()) return
         Bridge.db.revokeMessage(chatId, msgId)
@@ -408,16 +449,14 @@ object Signal : EventListener {
         Bridge.notifyChat(chatId)
         Bridge.notifyChatsChanged()
     }
-    override fun onPoll(chatId: String, msgId: String, options: String, multi: Boolean) =
+    override fun onPoll(chatId: String, msgId: String, options: List<String>, multi: Boolean) =
         Bridge.onPoll(chatId, msgId, options, multi)
 
     override fun onPollVote(
-        chatId: String, pollId: String, voterId: String, choices: String, votedAt: Long,
+        chatId: String, pollId: String, voterId: String, choices: List<String>, votedAt: Long,
     ) = Bridge.onPollVote(chatId, pollId, voterId, choices, votedAt)
 
     override fun onPollClosed(chatId: String, msgId: String) = Bridge.onPollClosed(chatId, msgId)
-    override fun onServerId(chatId: String, msgId: String, serverId: Long) {}
-    override fun onReactionCounts(chatId: String, msgId: String, serverId: Long, counts: String) {}
 
     override fun onFileDownloaded(chatId: String, msgId: String, filePath: String, status: Long) {
         if (Bridge.db.setFileState(chatId, msgId, filePath, status.toInt()) == 0 &&
@@ -454,18 +493,5 @@ object Signal : EventListener {
     override fun onChatDeleted(chatId: String, deleteMedia: Boolean) =
         Bridge.onChatDeletedRemotely(chatId, deleteMedia)
 
-    override fun onMute(chatId: String, muted: Boolean) {}
-    override fun onAvatarChanged(chatId: String) {}
-    override fun onPresence(userId: String, isOnline: Boolean, lastSeen: Long) {}
-    override fun onSyncProgress(progress: Long) {}
-    override fun onChatHistoryDelivered(
-        chatId: String, count: Long, forExport: Boolean, oldestId: String,
-        oldestTime: Long, oldestFromMe: Boolean,
-    ) {}
-    override fun onExportMessage(
-        chatId: String, msgId: String, senderId: String, text: String, fromMe: Boolean,
-        timeSent: Long, msgType: String, fileId: String, senderName: String, isEdited: Boolean,
-    ) {}
-
-    override fun onExportRevoke(chatId: String, msgId: String) {}
+    override fun onStorageFlags(flags: List<Db.ChatFlags>): List<String> = Bridge.onStorageFlags(flags)
 }

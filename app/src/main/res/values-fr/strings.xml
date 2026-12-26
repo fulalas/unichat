@@ -215,6 +215,12 @@
     <string name="mute_chat">Mettre en sourdine</string>
     <string name="unmute_chat">Réactiver le son</string>
     <string name="mute_not_synced">La sourdine n\'a pas été synchronisée — elle ne s\'appliquera peut-être pas sur vos autres appareils</string>
+    <string name="archived">Archivées</string>
+    <string name="archive_chat">Archiver</string>
+    <string name="unarchive_chat">Désarchiver</string>
+    <string name="pin_chat">Épingler</string>
+    <string name="unpin_chat">Désépingler</string>
+    <string name="chat_change_not_synced">La modification n\'a pas pu être synchronisée — elle peut ne pas s\'appliquer sur tes autres appareils</string>
     <string name="delete_chat_title">Supprimer cette discussion ?</string>
     <string name="delete_chats_title">Supprimer %1$d discussions ?</string>
     <string name="delete_chat_media">Supprimer aussi les médias téléchargés</string>

@@ -753,9 +753,8 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
                     if (searchActive) resetLocalMatches()
                     reload()
                 } else if (!seekFetching) {
-                    val o = seekOrigin ?: return@runOnUiThread failSeek()
                     seekFetching = true
-                    Bridge.seekMessage(chatId, target, o, MAX_SEEK_PAGES)
+                    Bridge.seekMessage(chatId, target, MAX_SEEK_PAGES)
                     main.removeCallbacks(seekTimeout)
                     main.postDelayed(seekTimeout, SEEK_TIMEOUT_MS)
                 }
@@ -2572,13 +2571,20 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     }
 
     private fun showReactionPicker(msg: MessageRow) {
+        io.execute {
+            val choices = Bridge.reactionChoices(msg)
+            runOnUiThread { if (!isFinishing) showReactionPicker(msg, choices) }
+        }
+    }
+
+    private fun showReactionPicker(msg: MessageRow, choices: List<String>) {
         val row = android.widget.LinearLayout(this)
         row.orientation = android.widget.LinearLayout.HORIZONTAL
         row.gravity = android.view.Gravity.CENTER
         val pad = (14 * resources.displayMetrics.density).toInt()
         row.setPadding(pad, pad, pad, pad)
         var dialog: AlertDialog? = null
-        for (emoji in listOf("👍", "❤️", "😂", "😮", "😢", "🙏")) {
+        for (emoji in choices) {
             val tv = android.widget.TextView(this)
             tv.text = emoji
             tv.textSize = 30f
@@ -2589,8 +2595,10 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             }
             row.addView(tv)
         }
+        val scroller = android.widget.HorizontalScrollView(this)
+        scroller.addView(row)
         dialog = showDialog {
-            setView(row)
+            setView(scroller)
             setNeutralButton(R.string.remove_reaction) { _, _ -> Bridge.sendReaction(msg, "") }
         }
     }
@@ -2707,8 +2715,13 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         return true
     }
 
-    private fun confirmDelete(msgs: List<MessageRow>, onDone: () -> Unit = {}) {
-        if (warnIfSending(msgs)) return
+    private fun confirmDelete(all: List<MessageRow>, onDone: () -> Unit = {}) {
+        val (sending, msgs) = all.partition { Bridge.isCancelable(it) }
+        if (msgs.isEmpty()) {
+            for (m in sending) Bridge.cancelSend(m)
+            onDone()
+            return
+        }
         fun whenUnchanged(action: (List<MessageRow>) -> Unit): () -> Unit = {
             val chat = chatId
             io.execute {
@@ -2718,6 +2731,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
                     if (fresh.size != msgs.size || fresh.any { failed[it.id] != it.sendFailed }) {
                         Toast.makeText(this, R.string.still_sending, Toast.LENGTH_SHORT).show()
                     } else if (!warnIfSending(fresh)) {
+                        for (m in sending) Bridge.cancelSend(m)
                         action(fresh)
                         onDone()
                     }
@@ -2731,7 +2745,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             })
         }
         options.add(getString(R.string.delete_for_me) to whenUnchanged { fresh ->
-            for (m in fresh) Bridge.deleteForMe(m.chatId, m.id, m.sendFailed)
+            Bridge.deleteForMe(fresh)
         })
         showActionDialog(options, R.string.delete_message, cancellable = true)
     }

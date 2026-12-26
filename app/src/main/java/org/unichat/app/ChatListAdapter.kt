@@ -18,6 +18,8 @@ class ChatListAdapter(
 ) : RecyclerView.Adapter<ChatListAdapter.Holder>(), DragSelectAdapter {
 
     companion object {
+        const val ARCHIVED_ROW_ID = "archived:"
+
         private val DIFF = object : DiffUtil.ItemCallback<ChatRow>() {
             override fun areItemsTheSame(a: ChatRow, b: ChatRow) = a.id == b.id
             override fun areContentsTheSame(a: ChatRow, b: ChatRow) = a == b
@@ -45,7 +47,7 @@ class ChatListAdapter(
     private val selection = Selection<ChatRow>(
         rows = { chats }, idOf = { it.id },
         notifyAt = { notifyItemChanged(it) }, onChanged = { onSelectionChanged() },
-        canSelect = { !PhoneBook.isPhoneEntry(it.id) },
+        canSelect = { !PhoneBook.isPhoneEntry(it.id) && it.id != ARCHIVED_ROW_ID },
     )
 
     val selectionMode: Boolean get() = selection.active
@@ -76,6 +78,7 @@ class ChatListAdapter(
         val timestamp: TextView = view.findViewById(R.id.timestamp)
         val unreadBadge: TextView = view.findViewById(R.id.unreadBadge)
         val muteIcon: ImageView = view.findViewById(R.id.muteIcon)
+        val pinIcon: ImageView = view.findViewById(R.id.pinIcon)
         val avatarRing: View = view.findViewById(R.id.avatarRing)
         val onlineDot: View = view.findViewById(R.id.onlineDot)
         var current: ChatRow? = null
@@ -107,6 +110,10 @@ class ChatListAdapter(
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val row = chats[position]
+        if (row.id == ARCHIVED_ROW_ID) {
+            bindArchivedRow(holder, row)
+            return
+        }
         val name = row.displayLabelWithProto(holder.itemView.context)
         val chat = if (name == row.name) row else row.copy(name = name)
         holder.current = chat
@@ -138,6 +145,7 @@ class ChatListAdapter(
             time
         }
         holder.muteIcon.visibility = if (chat.muted) View.VISIBLE else View.GONE
+        holder.pinIcon.visibility = if (chat.pinned) View.VISIBLE else View.GONE
         if (chat.unread > 0) {
             holder.unreadBadge.visibility = View.VISIBLE
             holder.unreadBadge.backgroundTintList =
@@ -152,8 +160,30 @@ class ChatListAdapter(
             android.content.res.ColorStateList.valueOf(accent)
         holder.itemView.foreground = if (chat.id in selection) selectedTint(accent) else null
         holder.onlineDot.visibility = if (chat.online) View.VISIBLE else View.GONE
+        holder.avatar.scaleType = ImageView.ScaleType.FIT_CENTER
         val real = !PhoneBook.isPhoneEntry(chat.id)
         if (real) AvatarLoader.load(chat.id, name, holder.avatar, AvatarLoader.dp(holder.avatar, 44))
         else AvatarLoader.showInitials(name, holder.avatar, AvatarLoader.dp(holder.avatar, 44))
+    }
+
+    private fun bindArchivedRow(holder: Holder, row: ChatRow) {
+        val context = holder.itemView.context
+        holder.current = row
+        holder.name.text = row.name
+        holder.lastMessage.text = ""
+        holder.timestamp.text = ""
+        holder.muteIcon.visibility = View.GONE
+        holder.pinIcon.visibility = View.GONE
+        holder.onlineDot.visibility = View.GONE
+        holder.itemView.foreground = null
+        holder.avatarRing.backgroundTintList =
+            android.content.res.ColorStateList.valueOf(context.getColor(R.color.text_secondary))
+        holder.unreadBadge.visibility = if (row.unread > 0) View.VISIBLE else View.GONE
+        holder.unreadBadge.backgroundTintList =
+            android.content.res.ColorStateList.valueOf(context.getColor(R.color.text_secondary))
+        holder.unreadBadge.text = row.unread.toString()
+        holder.avatar.tag = null
+        holder.avatar.setImageResource(R.drawable.ic_archive)
+        holder.avatar.scaleType = ImageView.ScaleType.CENTER_INSIDE
     }
 }

@@ -1,7 +1,6 @@
 package wmbridge
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -10,9 +9,9 @@ import (
 	"go.mau.fi/mautrix-signal/pkg/signalmeow/types"
 )
 
-func sgACIs(ids string) []uuid.UUID {
+func sgACIs(ids []string) []uuid.UUID {
 	out := []uuid.UUID{}
-	for _, id := range splitIds(ids) {
+	for _, id := range ids {
 		bare, isPNI := sgTrimPNI(sgBareID(id))
 		if isPNI {
 			continue
@@ -28,14 +27,14 @@ func sgGroupID(chatId string) (types.GroupIdentifier, bool) {
 	return sgAsGroup(sgBareID(chatId))
 }
 
-func SignalGroupDetails(chatId string) string {
+func signalGroupDetails(chatId string) *groupJSON {
 	c, client, device := sgActive()
 	if client == nil || device == nil {
-		return ""
+		return nil
 	}
 	gid, ok := sgGroupID(chatId)
 	if !ok {
-		return ""
+		return nil
 	}
 	ctx, cancel := groupCtx()
 	defer cancel()
@@ -44,7 +43,7 @@ func SignalGroupDetails(chatId string) string {
 		if err != nil {
 			c.log(LogWarning, "group details failed: "+err.Error())
 		}
-		return ""
+		return nil
 	}
 	out := groupJSON{
 		Name:        group.Title,
@@ -55,18 +54,17 @@ func SignalGroupDetails(chatId string) string {
 		out.Locked = group.AccessControl.Attributes == signalmeow.AccessControl_ADMINISTRATOR
 	}
 	for _, m := range group.Members {
-		id := SgIDPrefix + m.ACI.String()
+		id := sgIDPrefix + m.ACI.String()
 		admin := m.Role == signalmeow.GroupMember_ADMINISTRATOR
 		if admin && m.ACI == device.ACI {
 			out.SelfAdmin = true
 		}
 		out.Members = append(out.Members, groupMemberJSON{ID: id, ChatID: id, Admin: admin})
 	}
-	data, _ := json.Marshal(out)
-	return string(data)
+	return &out
 }
 
-func SignalCreateGroup(name string, members string) string {
+func signalCreateGroup(name string, members []string) string {
 	c, client, device := sgActive()
 	if client == nil || device == nil {
 		return ""
@@ -98,7 +96,7 @@ func SignalCreateGroup(name string, members string) string {
 		}
 		return ""
 	}
-	id := SgIDPrefix + string(created.GroupIdentifier)
+	id := sgIDPrefix + string(created.GroupIdentifier)
 	c.mu.Lock()
 	c.known[id] = true
 	c.mu.Unlock()
@@ -129,7 +127,7 @@ func sgUpdateGroup(chatId string, change *signalmeow.GroupChange) (ok bool) {
 	return true
 }
 
-func SignalChangeGroupMembers(chatId string, members string, action string) string {
+func signalChangeGroupMembers(chatId string, members []string, action string) string {
 	change := &signalmeow.GroupChange{}
 	acis := sgACIs(members)
 	if len(acis) == 0 {
@@ -160,15 +158,15 @@ func SignalChangeGroupMembers(chatId string, members string, action string) stri
 	return ""
 }
 
-func SignalSetGroupName(chatId string, name string) bool {
+func signalSetGroupName(chatId string, name string) bool {
 	return sgUpdateGroup(chatId, &signalmeow.GroupChange{ModifyTitle: &name})
 }
 
-func SignalSetGroupDescription(chatId string, description string) bool {
+func signalSetGroupDescription(chatId string, description string) bool {
 	return sgUpdateGroup(chatId, &signalmeow.GroupChange{ModifyDescription: &description})
 }
 
-func SignalSetGroupFlag(chatId string, flag string, on bool) bool {
+func signalSetGroupFlag(chatId string, flag string, on bool) bool {
 	switch flag {
 	case "announce":
 		return sgUpdateGroup(chatId, &signalmeow.GroupChange{ModifyAnnouncementsOnly: &on})
@@ -182,7 +180,7 @@ func SignalSetGroupFlag(chatId string, flag string, on bool) bool {
 	return false
 }
 
-func SignalGroupInviteLink(chatId string, reset bool) string {
+func signalGroupInviteLink(chatId string, reset bool) string {
 	c, client, _ := sgActive()
 	if client == nil {
 		return ""
@@ -229,7 +227,7 @@ func SignalGroupInviteLink(chatId string, reset bool) string {
 	return strings.TrimSpace(link)
 }
 
-func SignalDisableInviteLink(chatId string) bool {
+func signalDisableInviteLink(chatId string) bool {
 	access := signalmeow.AccessControl_UNSATISFIABLE
 	return sgUpdateGroup(chatId, &signalmeow.GroupChange{ModifyAddFromInviteLinkAccess: &access})
 }

@@ -152,7 +152,10 @@ object PhoneBook {
         lines.add("VERSION:3.0")
         lines.add("N:;${escapeVcard(name)};;;")
         lines.add("FN:${escapeVcard(name)}")
-        for (n in numbers) lines.add("TEL;type=CELL;type=VOICE:${escapeVcard(n)}")
+        for (n in numbers) {
+            val waid = if (n.trim().startsWith("+")) ";waid=${digitsOf(n)}" else ""
+            lines.add("TEL;type=CELL;type=VOICE$waid:${escapeVcard(n)}")
+        }
         lines.add("END:VCARD")
         return lines.joinToString("\r\n")
     }

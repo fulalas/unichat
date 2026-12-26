@@ -36,12 +36,11 @@ sealed interface JoinResult {
 }
 
 object Groups {
-    fun failedIds(raw: String): List<String>? =
-        if (raw == "error") null else raw.split(',').filter { it.isNotEmpty() }
+    fun failedIds(reply: Rpc.Reply): List<String>? =
+        if (!reply.ok) null else Rpc.strings(reply.obj?.optJSONArray("failed"))
 
-    fun linkInfo(raw: String): GroupLink? =
-        if (raw.isEmpty()) null
-        else GroupLink(raw.substringBefore('\n'), raw.substringAfter('\n', "0").toIntOrNull() ?: 0)
+    fun linkInfo(reply: Rpc.Reply): GroupLink? =
+        reply.obj?.let { GroupLink(it.optString("title"), it.optInt("members")) }
 
     fun parse(json: String, nameOf: (String, String) -> String): GroupDetails? {
         if (json.isEmpty()) return null

@@ -40,12 +40,34 @@ type sgConn struct {
 	device    *sgstore.Device
 	container *sgstore.Container
 	sql      *sql.DB
-	listener EventListener
+	listener eventListener
 	path     string
 	state    string
 	cancel   context.CancelFunc
 	linkCancel context.CancelFunc
 	known map[string]bool
+	ctx      context.Context
+	storageMu sync.Mutex
+	storage   sgStorage
+}
+
+type sgFlags struct{ archived, muted, pinned bool }
+
+type storageFlag struct {
+	ChatID   string `json:"chat_id"`
+	Archived bool   `json:"archived"`
+	Muted    bool   `json:"muted"`
+	Pinned   bool   `json:"pinned"`
+}
+
+type sgStorage struct {
+	client  *signalmeow.Client
+	until   map[string]uint64
+	version uint64
+	known   []string
+	flags   map[string]sgFlags
+	pinned  map[string]bool
+	pending map[string]bool
 }
 
 var (
@@ -53,7 +75,7 @@ var (
 	sgSelf *sgConn
 )
 
-const SgIDPrefix = "sg:"
+const sgIDPrefix = "sg:"
 
 const (
 	sgErrNotInitialised = "not_initialised"
@@ -129,7 +151,8 @@ func (c *sgConn) logger() zerolog.Logger {
 	return zerolog.New(&sgLogWriter{c: c}).Level(zerolog.InfoLevel).With().Timestamp().Logger()
 }
 
-func SignalInit(dataDir string, listener EventListener) bool {
+func SignalInit(dataDir string, sink EventSink) bool {
+	var listener eventListener = jsonEvents{sink}
 	if err := os.MkdirAll(dataDir, os.ModePerm); err != nil {
 		listener.OnLog(LogError, "signal: mkdir error "+err.Error())
 		return false
@@ -184,7 +207,7 @@ func SignalInit(dataDir string, listener EventListener) bool {
 	return true
 }
 
-func SignalHasSession() bool {
+func signalHasSession() bool {
 	c := sgGet()
 	if c == nil {
 		return false
@@ -194,7 +217,7 @@ func SignalHasSession() bool {
 	return c.device != nil
 }
 
-func SignalSelfID() string {
+func signalSelfID() string {
 	c := sgGet()
 	if c == nil {
 		return ""
@@ -204,10 +227,10 @@ func SignalSelfID() string {
 	if c.device == nil {
 		return ""
 	}
-	return SgIDPrefix + c.device.ACI.String()
+	return sgIDPrefix + c.device.ACI.String()
 }
 
-func SignalConnect() bool {
+func signalConnect() bool {
 	c, client, _ := sgActive()
 	if client == nil {
 		return false
@@ -230,6 +253,7 @@ func SignalConnect() bool {
 	}
 	c.mu.Lock()
 	c.cancel = cancel
+	c.ctx = ctx
 	c.mu.Unlock()
 
 	settled := make(chan bool, 1)
@@ -269,7 +293,7 @@ func SignalConnect() bool {
 	}
 }
 
-func SignalLinkStart(deviceName string) {
+func signalLinkStart(deviceName string) {
 	c := sgGet()
 	if c == nil {
 		return
@@ -314,7 +338,7 @@ func SignalLinkStart(deviceName string) {
 	}()
 }
 
-func SignalLinkStop() {
+func signalLinkStop() {
 	c := sgGet()
 	if c == nil {
 		return
@@ -349,7 +373,7 @@ func (c *sgConn) adoptLinkedDevice(ctx context.Context, aci uuid.UUID) {
 	c.setState("linked")
 }
 
-func SignalSyncContacts() bool {
+func signalSyncContacts() bool {
 	c, client, device := sgActive()
 	if client == nil || device == nil {
 		return false
@@ -358,26 +382,158 @@ func SignalSyncContacts() bool {
 		c.log(LogWarning, "no account key, so the stored contact list cannot be read")
 		return false
 	}
-	ctx := context.TODO()
-	update, err := client.FetchStorage(ctx, device.MasterKey, 0, nil)
+	c.mu.Lock()
+	ctx := c.ctx
+	c.mu.Unlock()
+	if ctx == nil {
+		return false
+	}
+	c.storageMu.Lock()
+	if c.storage.client != client {
+		c.storage = sgStorage{client: client}
+	}
+	c.storageMu.Unlock()
+	ok := c.syncStorage(ctx, client, device)
+	go c.storageLoop(ctx, client, device)
+	return ok
+}
+
+func (c *sgConn) storageLoop(ctx context.Context, client *signalmeow.Client, device *sgstore.Device) {
+	tick := time.NewTicker(10 * time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		c.mu.Lock()
+		current := c.client
+		c.mu.Unlock()
+		if current != client {
+			return
+		}
+		c.syncStorage(ctx, client, device)
+	}
+}
+
+func (c *sgConn) syncStorage(ctx context.Context, client *signalmeow.Client, device *sgstore.Device) bool {
+	c.storageMu.Lock()
+	defer c.storageMu.Unlock()
+	st := &c.storage
+	update, err := client.FetchStorage(ctx, device.MasterKey, st.version, st.known)
 	if err != nil {
 		c.log(LogWarning, "stored contact list not readable: "+err.Error())
 		return false
 	}
-	if update == nil {
-		c.log(LogInfo, "no stored contact list for this account")
-		return false
+	if update != nil && len(update.NewRecords) > 0 {
+		if err := client.ProcessStorage(ctx, update); err != nil {
+			c.log(LogWarning, "storage sync failed: "+err.Error())
+			return false
+		}
+		c.publishSelfContact()
+		c.listener.OnContactsSynced()
 	}
-	if err := client.ProcessStorage(ctx, update); err != nil {
-		c.log(LogWarning, "storage sync failed: "+err.Error())
-		return false
+	if update != nil {
+		st.version, st.known = update.Version, update.KnownRecords
 	}
-	c.publishSelfContact()
-	c.listener.OnContactsSynced()
-	return true
+	found := st.version > 0
+	if st.flags == nil {
+		st.flags, st.pinned, st.pending, st.until = map[string]sgFlags{}, map[string]bool{}, map[string]bool{}, map[string]uint64{}
+	}
+	changed := st.pending
+	st.pending = map[string]bool{}
+	if update != nil {
+		c.collectStorageFlags(st, update, changed)
+	}
+	nowMs := uint64(time.Now().UnixMilli())
+	for chatId, until := range st.until {
+		if f := st.flags[chatId]; f.muted && until <= nowMs {
+			f.muted = false
+			st.flags[chatId] = f
+			delete(st.until, chatId)
+			changed[chatId] = true
+		}
+	}
+	if len(changed) == 0 {
+		return found
+	}
+	entries := make([]storageFlag, 0, len(changed))
+	for chatId := range changed {
+		f := st.flags[chatId]
+		entries = append(entries, storageFlag{chatId, f.archived, f.muted, st.pinned[chatId]})
+	}
+	for _, chatId := range c.listener.OnStorageFlags(entries) {
+		st.pending[chatId] = true
+	}
+	return found
 }
 
-func SignalDisconnect() {
+func (c *sgConn) collectStorageFlags(st *sgStorage, update *signalmeow.StorageUpdate, changed map[string]bool) {
+	nowMs := uint64(time.Now().UnixMilli())
+	set := func(chatId string, archived bool, mutedUntil uint64) {
+		f := sgFlags{archived: archived, muted: mutedUntil > nowMs}
+		if f.muted {
+			st.until[chatId] = mutedUntil
+		} else {
+			delete(st.until, chatId)
+		}
+		if old, ok := st.flags[chatId]; !ok || old != f {
+			st.flags[chatId] = f
+			changed[chatId] = true
+		}
+	}
+	for _, rec := range update.NewRecords {
+		switch data := rec.StorageRecord.GetRecord().(type) {
+		case *signalpb.StorageRecord_Contact:
+			aci, _ := signalmeow.ParseStringOrBinaryUUID(data.Contact.GetAci(), data.Contact.GetAciBinary())
+			if aci != uuid.Nil {
+				set(sgIDPrefix+aci.String(), data.Contact.GetArchived(), data.Contact.GetMutedUntilTimestamp())
+			}
+		case *signalpb.StorageRecord_GroupV2:
+			if chatId, ok := sgGroupChatID(data.GroupV2.GetMasterKey()); ok {
+				set(chatId, data.GroupV2.GetArchived(), data.GroupV2.GetMutedUntilTimestamp())
+			}
+		case *signalpb.StorageRecord_Account:
+			pinned := map[string]bool{}
+			for _, pc := range data.Account.GetPinnedConversations() {
+				if key := pc.GetGroupMasterKey(); key != nil {
+					if chatId, ok := sgGroupChatID(key); ok {
+						pinned[chatId] = true
+					}
+				} else if ct := pc.GetContact(); ct != nil {
+					if sid, err := signalmeow.ParseStringOrBinaryServiceID(ct.GetServiceId(), ct.GetServiceIdBinary()); err == nil {
+						pinned[sgRecipientID(sid.ToACIAndPNI())] = true
+					}
+				}
+			}
+			for chatId := range pinned {
+				if !st.pinned[chatId] {
+					changed[chatId] = true
+				}
+			}
+			for chatId := range st.pinned {
+				if !pinned[chatId] {
+					changed[chatId] = true
+				}
+			}
+			st.pinned = pinned
+		}
+	}
+}
+
+func sgGroupChatID(masterKey []byte) (string, bool) {
+	if len(masterKey) != libsignalgo.GroupMasterKeyLength {
+		return "", false
+	}
+	gid, err := libsignalgo.GroupMasterKey(masterKey).GroupIdentifier()
+	if err != nil {
+		return "", false
+	}
+	return sgIDPrefix + types.BytesToGroupIdentifier(gid).String(), true
+}
+
+func signalDisconnect() {
 	c := sgGet()
 	if c == nil {
 		return
@@ -395,7 +551,7 @@ func SignalDisconnect() {
 	c.setState("disconnected")
 }
 
-func SignalLogout() {
+func signalLogout() {
 	c := sgGet()
 	if c == nil {
 		return
@@ -432,7 +588,7 @@ func SignalLogout() {
 	sgMu.Unlock()
 }
 
-func SignalSendTextQuoted(chatId, msgId, text, styles, quotedId, quotedText, quotedSender string, preview *Preview) string {
+func signalSendTextQuoted(chatId, msgId, text, styles, quotedId, quotedText, quotedSender string, preview *previewData) string {
 	c, client, device := sgActive()
 	if client == nil || device == nil {
 		return ""
@@ -465,7 +621,7 @@ func SignalSendTextQuoted(chatId, msgId, text, styles, quotedId, quotedText, quo
 
 var sgPreviewUploads sync.Map
 
-func sgApplyPreview(c *sgConn, client *signalmeow.Client, dm *signalpb.DataMessage, p *Preview) {
+func sgApplyPreview(c *sgConn, client *signalmeow.Client, dm *signalpb.DataMessage, p *previewData) {
 	if p.empty() {
 		return
 	}
@@ -508,7 +664,7 @@ func sgFailSend(c *sgConn, what, chatId, msgID string, err error) string {
 func sgSend(c *sgConn, client *signalmeow.Client, chatId string, msg *signalpb.Content) error {
 	ctx := context.TODO()
 	bare := sgBareID(chatId)
-	if selfID := SignalSelfID(); selfID != "" && chatId == selfID {
+	if selfID := signalSelfID(); selfID != "" && chatId == selfID {
 		if err := client.SendNoteToSelf(ctx, msg); err != nil {
 			c.log(LogDebug, "note to self not synced (no other devices?): "+err.Error())
 		}
@@ -560,12 +716,12 @@ func sgServiceID(bare string) (libsignalgo.ServiceID, bool) {
 
 func sgRecipientID(aci, pni uuid.UUID) string {
 	if aci != uuid.Nil {
-		return SgIDPrefix + aci.String()
+		return sgIDPrefix + aci.String()
 	}
-	return SgIDPrefix + sgPNIPrefix + pni.String()
+	return sgIDPrefix + sgPNIPrefix + pni.String()
 }
 
-func sgBareID(chatId string) string { return strings.TrimPrefix(chatId, SgIDPrefix) }
+func sgBareID(chatId string) string { return strings.TrimPrefix(chatId, sgIDPrefix) }
 
 func sgAsGroup(bare string) (types.GroupIdentifier, bool) {
 	trimmed, _ := sgTrimPNI(bare)
@@ -616,7 +772,7 @@ func sgChatIDFromConversation(cid *signalpb.ConversationIdentifier) (string, boo
 			return "", false
 		}
 		raw := libsignalgo.GroupIdentifier(ident.ThreadGroupId)
-		return SgIDPrefix + types.BytesToGroupIdentifier(&raw).String(), true
+		return sgIDPrefix + types.BytesToGroupIdentifier(&raw).String(), true
 	}
 	return "", false
 }
@@ -629,6 +785,15 @@ func (c *sgConn) handleDeleteForMe(evt *events.DeleteForMe) {
 	}
 	for _, conv := range evt.GetConversationDeletes() {
 		report(conv.GetConversation())
+	}
+	for _, del := range evt.GetMessageDeletes() {
+		chatID, ok := sgChatIDFromConversation(del.GetConversation())
+		if !ok {
+			continue
+		}
+		for _, msg := range del.GetMessages() {
+			c.listener.OnMessageDeletedForMe(chatID, strconv.FormatUint(msg.GetSentTimestamp(), 10))
+		}
 	}
 	for _, conv := range evt.GetLocalOnlyConversationDeletes() {
 		report(conv.GetConversation())
@@ -688,7 +853,7 @@ func (c *sgConn) handleContactList(evt *events.ContactList) {
 		if name == "" {
 			continue
 		}
-		id := SgIDPrefix + r.ACI.String()
+		id := sgIDPrefix + r.ACI.String()
 		c.mu.Lock()
 		c.known[id] = true
 		c.mu.Unlock()
@@ -706,7 +871,7 @@ func (c *sgConn) handleReceipt(evt *events.Receipt) {
 	default:
 		return
 	}
-	reader := SgIDPrefix + evt.Sender.String()
+	reader := sgIDPrefix + evt.Sender.String()
 	for _, ts := range evt.Content.GetTimestamp() {
 		report(reader, fmt.Sprintf("%d", ts))
 	}
@@ -722,7 +887,7 @@ func (c *sgConn) handleReadSelf(evt *events.ReadSelf) {
 		if err != nil {
 			continue
 		}
-		id := SgIDPrefix + aci.String()
+		id := sgIDPrefix + aci.String()
 		if _, seen := byAuthor[id]; !seen {
 			order = append(order, id)
 		}
@@ -750,8 +915,8 @@ func (c *sgConn) handleChatEvent(evt *events.ChatEvent) {
 		return
 	}
 
-	chatID := SgIDPrefix + evt.Info.ChatID
-	senderID := SgIDPrefix + evt.Info.Sender.String()
+	chatID := sgIDPrefix + evt.Info.ChatID
+	senderID := sgIDPrefix + evt.Info.Sender.String()
 	fromMe := evt.Info.Sender == device.ACI
 	timeSent := int64(evt.Info.ServerTimestamp / 1000)
 
@@ -795,7 +960,7 @@ func (c *sgConn) handleChatEvent(evt *events.ChatEvent) {
 				fromMe, timeSent, false, "poll", "", 0,
 				0, 0, false, false, quotedID, quotedText, "", "", false,
 			)
-			c.listener.OnPoll(chatID, msgID, strings.Join(p.GetOptions(), pollSep), p.GetAllowMultiple())
+			c.listener.OnPoll(chatID, msgID, p.GetOptions(), p.GetAllowMultiple())
 			return
 		}
 		if atts := content.GetAttachments(); len(atts) > 0 {
@@ -806,7 +971,7 @@ func (c *sgConn) handleChatEvent(evt *events.ChatEvent) {
 				if i == 0 {
 					caption = body
 				} else {
-					id = fmt.Sprintf("%s-%d", msgID, i)
+					id = fmt.Sprintf("%s~%d", msgID, i)
 				}
 				label := caption
 				if kind == "document" && label == "" {
@@ -877,7 +1042,7 @@ func (c *sgConn) handleGroupLeave(
 	}
 	ids := make([]string, 0, len(change.DeleteMembers))
 	for _, id := range change.DeleteMembers {
-		ids = append(ids, SgIDPrefix+id.String())
+		ids = append(ids, sgIDPrefix+id.String())
 	}
 	msgType, text := "removed", strings.Join(ids, ",")
 	if len(ids) == 1 && ids[0] == senderID {
@@ -922,7 +1087,7 @@ func (c *sgConn) resolveName(client *signalmeow.Client, bare string, chatID stri
 
 var sgRegSession string
 
-func SignalRegisterStart(number string) string {
+func signalRegisterStart(number string) string {
 	c := sgGet()
 	if c == nil {
 		return sgErrNotInitialised
@@ -936,11 +1101,11 @@ func SignalRegisterStart(number string) string {
 	return ""
 }
 
-func SignalRegisterNeedsCaptcha() bool { return sgRegNeedsCaptcha }
+func signalRegisterNeedsCaptcha() bool { return sgRegNeedsCaptcha }
 
 var sgRegNeedsCaptcha bool
 
-func SignalRegisterSubmitCaptcha(token string) string {
+func signalRegisterSubmitCaptcha(token string) string {
 	if sgRegSession == "" {
 		return sgErrNoSession
 	}
@@ -951,7 +1116,7 @@ func SignalRegisterSubmitCaptcha(token string) string {
 	return ""
 }
 
-func SignalRegisterRequestCode(transport string) string {
+func signalRegisterRequestCode(transport string) string {
 	if sgRegSession == "" {
 		return sgErrNoSession
 	}
@@ -961,7 +1126,7 @@ func SignalRegisterRequestCode(transport string) string {
 	return ""
 }
 
-func SignalRegisterSubmitCode(number string, code string) string {
+func signalRegisterSubmitCode(number string, code string) string {
 	c := sgGet()
 	if c == nil {
 		return sgErrNotInitialised
@@ -995,14 +1160,14 @@ func SignalRegisterSubmitCode(number string, code string) string {
 	return ""
 }
 
-func SignalDiscoverContacts(numbers string) string {
+func signalDiscoverContacts(numbers []string) string {
 	c, client, device := sgActive()
 	if client == nil || device == nil {
 		return sgErrNotRegistered
 	}
 
 	var e164s []uint64
-	for _, part := range strings.Split(numbers, ",") {
+	for _, part := range numbers {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -1029,7 +1194,7 @@ func SignalDiscoverContacts(numbers string) string {
 	}
 
 	ctx := context.TODO()
-	selfID := SignalSelfID()
+	selfID := signalSelfID()
 	found := 0
 	type sgHit struct{ id, phone string }
 	hits := make([]sgHit, 0, len(resp))
@@ -1098,7 +1263,7 @@ func (c *sgConn) publishSelfContact() {
 	if name == "" {
 		name = device.Number
 	}
-	c.listener.OnContact(SignalSelfID(), name, strings.TrimPrefix(device.Number, "+"), true, false, true)
+	c.listener.OnContact(signalSelfID(), name, strings.TrimPrefix(device.Number, "+"), true, false, true)
 }
 
 
@@ -1203,7 +1368,7 @@ func sgTimestamp(msgId string) uint64 {
 
 func sgEchoOwn(c *sgConn, chatId, msgID, text, msgType, fileID string, fileSize int64, timeSent int64) {
 	c.listener.OnMessage(
-		chatId, msgID, SignalSelfID(), text, true, timeSent, false,
+		chatId, msgID, signalSelfID(), text, true, timeSent, false,
 		msgType, fileID, fileSize, 0, 0, false, false, "", "", "", "", false,
 	)
 	c.listener.OnChat(chatId, "", 0, false, timeSent)
@@ -1247,7 +1412,7 @@ func sgParseFileID(fileID string) (*signalpb.AttachmentPointer, error) {
 
 const sgMaxAttachmentBytes = 100 << 20
 
-func SignalSendAttachment(
+func signalSendAttachment(
 	chatId string, msgId string, path string, caption string, mime string, voiceNote bool, gif bool,
 ) string {
 	c, client, _ := sgActive()
@@ -1308,7 +1473,7 @@ func SignalSendAttachment(
 	return msgID
 }
 
-func SignalDownloadAttachment(chatId string, msgId string, fileId string) {
+func signalDownloadAttachment(chatId string, msgId string, fileId string) {
 	c := sgGet()
 	if c == nil {
 		return
@@ -1382,10 +1547,10 @@ func sgAuthorID(chatId, senderId string) string {
 	if id == "" {
 		id = chatId
 	}
-	return strings.TrimPrefix(id, SgIDPrefix)
+	return strings.TrimPrefix(id, sgIDPrefix)
 }
 
-func SignalSendPoll(chatId, msgId, question, options string, multi bool) string {
+func signalSendPoll(chatId, msgId, question string, options []string, multi bool) string {
 	c, client, _ := sgActive()
 	if client == nil {
 		return ""
@@ -1396,7 +1561,7 @@ func SignalSendPoll(chatId, msgId, question, options string, multi bool) string 
 		PollCreate: &signalpb.DataMessage_PollCreate{
 			Question:      proto.String(question),
 			AllowMultiple: proto.Bool(multi),
-			Options:       strings.Split(options, pollSep),
+			Options:       options,
 		},
 	}
 	msgID := fmt.Sprintf("%d", timestamp)
@@ -1406,7 +1571,7 @@ func SignalSendPoll(chatId, msgId, question, options string, multi bool) string 
 	return msgID
 }
 
-func SignalVotePoll(chatId, pollId, pollAuthor, indexes string, voteCount int64) bool {
+func signalVotePoll(chatId, pollId, pollAuthor string, choices []int, voteCount int64) bool {
 	c, client, _ := sgActive()
 	if client == nil {
 		return false
@@ -1419,9 +1584,9 @@ func SignalVotePoll(chatId, pollId, pollAuthor, indexes string, voteCount int64)
 	if err != nil {
 		return false
 	}
-	picked := []uint32{}
-	for _, s := range splitIds(indexes) {
-		if i, err := strconv.ParseUint(s, 10, 32); err == nil {
+	picked := make([]uint32, 0, len(choices))
+	for _, i := range choices {
+		if i >= 0 {
 			picked = append(picked, uint32(i))
 		}
 	}
@@ -1442,7 +1607,7 @@ func SignalVotePoll(chatId, pollId, pollAuthor, indexes string, voteCount int64)
 	return true
 }
 
-func SignalEndPoll(chatId, pollId string) bool {
+func signalEndPoll(chatId, pollId string) bool {
 	c, client, _ := sgActive()
 	if client == nil {
 		return false
@@ -1463,15 +1628,15 @@ func SignalEndPoll(chatId, pollId string) bool {
 	return true
 }
 
-func sgIndexes(picked []uint32) string {
+func sgIndexes(picked []uint32) []string {
 	out := make([]string, 0, len(picked))
 	for _, i := range picked {
 		out = append(out, strconv.FormatUint(uint64(i), 10))
 	}
-	return strings.Join(out, ",")
+	return out
 }
 
-func SignalReact(chatId string, msgId string, senderId string, emoji string) {
+func signalReact(chatId string, msgId string, senderId string, emoji string) {
 	c, client, _ := sgActive()
 	if client == nil {
 		return
@@ -1497,10 +1662,10 @@ func SignalReact(chatId string, msgId string, senderId string, emoji string) {
 		c.log(LogError, "react failed: "+err.Error())
 		return
 	}
-	c.listener.OnReaction(chatId, msgId, SignalSelfID(), emoji, time.Now().Unix())
+	c.listener.OnReaction(chatId, msgId, signalSelfID(), emoji, time.Now().Unix())
 }
 
-func SignalDelete(chatId string, msgId string) {
+func signalDelete(chatId string, msgId string) {
 	c, client, _ := sgActive()
 	if client == nil {
 		return
@@ -1521,55 +1686,72 @@ func SignalDelete(chatId string, msgId string) {
 	c.listener.OnMessageDeleted(chatId, msgId)
 }
 
-func SignalDeleteChat(chatId string, recent string) bool {
+func sgAddressable(chatId, senderId, stamp string) *signalpb.AddressableMessage {
+	ts, err := strconv.ParseUint(stamp, 10, 64)
+	if err != nil {
+		return nil
+	}
+	author, err := libsignalgo.ServiceIDFromString(sgAuthorID(chatId, senderId))
+	if err != nil {
+		return nil
+	}
+	return &signalpb.AddressableMessage{
+		Author:        &signalpb.AddressableMessage_AuthorServiceIdBinary{AuthorServiceIdBinary: author.Bytes()},
+		SentTimestamp: proto.Uint64(ts),
+	}
+}
+
+func sgSendDeleteForMe(label string, del *signalpb.SyncMessage_DeleteForMe) bool {
 	c, client, device := sgActive()
 	if client == nil || device == nil {
 		return false
 	}
+	sync := &signalpb.SyncMessage{Content: &signalpb.SyncMessage_DeleteForMe_{DeleteForMe: del}}
+	res := client.SendMessage(context.TODO(), device.ACIServiceID(), signalmeow.WrapSyncMessage(sync))
+	if !res.WasSuccessful {
+		c.log(LogWarning, fmt.Sprintf("%s error %v", label, res.Error))
+		return false
+	}
+	return true
+}
+
+func sgAddressables(chatId string, refs []msgRef) []*signalpb.AddressableMessage {
+	var out []*signalpb.AddressableMessage
+	for _, r := range refs {
+		if msg := sgAddressable(chatId, r.SenderID, r.MessageID); msg != nil {
+			out = append(out, msg)
+		}
+	}
+	return out
+}
+
+func signalDeleteChat(chatId string, recent []msgRef) bool {
 	conversation, ok := sgConversationID(chatId)
 	if !ok {
 		return false
 	}
-	var mostRecent []*signalpb.AddressableMessage
-	for _, line := range strings.Split(recent, "\n") {
-		senderId, stamp, found := strings.Cut(line, "|")
-		if !found {
-			continue
-		}
-		ts, err := strconv.ParseUint(stamp, 10, 64)
-		if err != nil {
-			continue
-		}
-		author, err := libsignalgo.ServiceIDFromString(sgAuthorID(chatId, senderId))
-		if err != nil {
-			continue
-		}
-		mostRecent = append(mostRecent, &signalpb.AddressableMessage{
-			Author: &signalpb.AddressableMessage_AuthorServiceIdBinary{
-				AuthorServiceIdBinary: author.Bytes(),
-			},
-			SentTimestamp: proto.Uint64(ts),
-		})
-	}
-	sync := &signalpb.SyncMessage{
-		Content: &signalpb.SyncMessage_DeleteForMe_{
-			DeleteForMe: &signalpb.SyncMessage_DeleteForMe{
-				ConversationDeletes: []*signalpb.SyncMessage_DeleteForMe_ConversationDelete{{
-					Conversation:       conversation,
-					MostRecentMessages: mostRecent,
-					IsFullDelete:       proto.Bool(true),
-				}},
-			},
-		},
-	}
-	res := client.SendMessage(
-		context.TODO(), device.ACIServiceID(), signalmeow.WrapSyncMessage(sync),
-	)
-	if !res.WasSuccessful {
-		c.log(LogWarning, fmt.Sprintf("delete chat error %v", res.Error))
+	mostRecent := sgAddressables(chatId, recent)
+	return sgSendDeleteForMe("delete chat", &signalpb.SyncMessage_DeleteForMe{
+		ConversationDeletes: []*signalpb.SyncMessage_DeleteForMe_ConversationDelete{{
+			Conversation:       conversation,
+			MostRecentMessages: mostRecent,
+			IsFullDelete:       proto.Bool(true),
+		}},
+	})
+}
+
+func signalDeleteForMe(chatId string, refs []msgRef) bool {
+	conversation, ok := sgConversationID(chatId)
+	msgs := sgAddressables(chatId, refs)
+	if !ok || len(msgs) == 0 {
 		return false
 	}
-	return true
+	return sgSendDeleteForMe("delete for me", &signalpb.SyncMessage_DeleteForMe{
+		MessageDeletes: []*signalpb.SyncMessage_DeleteForMe_MessageDeletes{{
+			Conversation: conversation,
+			Messages:     msgs,
+		}},
+	})
 }
 
 func sgLeaveChange(
@@ -1593,7 +1775,7 @@ func sgLeaveChange(
 	return &signalmeow.GroupChange{DeleteMembers: []*uuid.UUID{&self}}
 }
 
-func SignalLeaveGroup(chatId string) bool {
+func signalLeaveGroup(chatId string) bool {
 	c, client, device := sgActive()
 	if client == nil || device == nil {
 		return false
@@ -1611,7 +1793,7 @@ func SignalLeaveGroup(chatId string) bool {
 	return true
 }
 
-func SignalEdit(chatId string, msgId string, newText string, styles string, fileIds string, preview *Preview) bool {
+func signalEdit(chatId string, msgId string, newText string, styles string, fileIds []string, preview *previewData) bool {
 	c, client, _ := sgActive()
 	if client == nil {
 		return false
@@ -1627,15 +1809,13 @@ func SignalEdit(chatId string, msgId string, newText string, styles string, file
 		Body:       proto.String(newText),
 		BodyRanges: ranges,
 	}
-	if fileIds != "" {
-		for _, fileId := range strings.Split(fileIds, "\n") {
-			ptr, err := sgParseFileID(fileId)
-			if err != nil {
-				c.log(LogError, "edit attachment decode failed: "+err.Error())
-				return false
-			}
-			dm.Attachments = append(dm.Attachments, ptr)
+	for _, fileId := range fileIds {
+		ptr, err := sgParseFileID(fileId)
+		if err != nil {
+			c.log(LogError, "edit attachment decode failed: "+err.Error())
+			return false
 		}
+		dm.Attachments = append(dm.Attachments, ptr)
 	}
 	sgApplyPreview(c, client, dm, preview)
 	edit := &signalpb.EditMessage{
@@ -1647,13 +1827,13 @@ func SignalEdit(chatId string, msgId string, newText string, styles string, file
 		return false
 	}
 	c.listener.OnMessage(
-		chatId, msgId, SignalSelfID(), sgWithMarkers(newText, ranges), true, time.Now().Unix(), false,
+		chatId, msgId, signalSelfID(), sgWithMarkers(newText, ranges), true, time.Now().Unix(), false,
 		"", "", 0, 0, 0, false, true, "", "", "", "", false,
 	)
 	return true
 }
 
-func SignalMarkRead(chatId string, msgId string) {
+func signalMarkRead(chatId string, msgId string) {
 	c, client, _ := sgActive()
 	if client == nil {
 		return
@@ -1667,7 +1847,7 @@ func SignalMarkRead(chatId string, msgId string) {
 	}
 }
 
-func SignalSetTyping(chatId string, typing bool) {
+func signalSetTyping(chatId string, typing bool) {
 	c, client, _ := sgActive()
 	if client == nil {
 		return
@@ -1706,7 +1886,7 @@ func sgHKDF(ikm []byte, info string) ([]byte, error) {
 	return out, nil
 }
 
-func SignalRestoreFromPIN(pin string) string {
+func signalRestoreFromPIN(pin string) string {
 	c, client, device := sgActive()
 	if client == nil || device == nil {
 		return sgErrNotRegistered
@@ -1764,21 +1944,21 @@ func sgMyProfile() *types.Profile {
 	return profile
 }
 
-func SignalMyName() string {
+func signalMyName() string {
 	if p := sgMyProfile(); p != nil {
 		return p.Name
 	}
 	return ""
 }
 
-func SignalMyAbout() string {
+func signalMyAbout() string {
 	if p := sgMyProfile(); p != nil {
 		return p.About
 	}
 	return ""
 }
 
-func SignalSetProfile(name string, about string, discoverable bool) bool {
+func signalSetProfile(name string, about string, discoverable bool) bool {
 	c, client, _ := sgActive()
 	if client == nil {
 		return false
@@ -1790,7 +1970,7 @@ func SignalSetProfile(name string, about string, discoverable bool) bool {
 	return true
 }
 
-func SignalSetDiscoverable(discoverable bool) bool {
+func signalSetDiscoverable(discoverable bool) bool {
 	c, client, _ := sgActive()
 	if client == nil {
 		return false
@@ -1802,7 +1982,7 @@ func SignalSetDiscoverable(discoverable bool) bool {
 	return true
 }
 
-func SignalMyPhone() string {
+func signalMyPhone() string {
 	c := sgGet()
 	if c == nil {
 		return ""
@@ -1847,11 +2027,11 @@ func sgContactText(cards []*signalpb.DataMessage_Contact) string {
 		if name := strings.TrimSpace(sgContactName(card)); name != "" {
 			lines = append(lines, name)
 		}
+		var numbers []string
 		for _, phone := range card.GetNumber() {
-			if value := strings.TrimSpace(phone.GetValue()); value != "" {
-				lines = append(lines, value)
-			}
+			numbers = append(numbers, phone.GetValue())
 		}
+		lines = append(lines, contactNumbers(numbers)...)
 		if len(lines) > 0 {
 			people = append(people, strings.Join(lines, "\n"))
 		}
@@ -1883,7 +2063,7 @@ func sgContactName(card *signalpb.DataMessage_Contact) string {
 	return ""
 }
 
-func SignalSendLocation(chatId string, msgId string, latitude float64, longitude float64) string {
+func signalSendLocation(chatId string, msgId string, latitude float64, longitude float64) string {
 	c, client, _ := sgActive()
 	if client == nil {
 		return ""
@@ -1898,18 +2078,14 @@ func SignalSendLocation(chatId string, msgId string, latitude float64, longitude
 	return msgID
 }
 
-func SignalSendContact(chatId string, msgId string, name string, numbers string) string {
+func signalSendContact(chatId string, msgId string, name string, numbers []string) string {
 	c, client, _ := sgActive()
 	if client == nil {
 		return ""
 	}
 
 	phones := make([]*signalpb.DataMessage_Contact_Phone, 0, 2)
-	for _, number := range strings.Split(numbers, ",") {
-		number = strings.TrimSpace(number)
-		if number == "" {
-			continue
-		}
+	for _, number := range contactNumbers(numbers) {
 		phoneType := signalpb.DataMessage_Contact_Phone_MOBILE
 		phones = append(phones, &signalpb.DataMessage_Contact_Phone{
 			Value: proto.String(number),
@@ -1935,7 +2111,7 @@ func SignalSendContact(chatId string, msgId string, name string, numbers string)
 	return msgID
 }
 
-func SignalLookupNumber(number string) string {
+func signalLookupNumber(number string) string {
 	c, client, _ := sgActive()
 	if client == nil {
 		return sgLookupFailed

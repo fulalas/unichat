@@ -215,6 +215,12 @@
     <string name="mute_chat">Без звуку</string>
     <string name="unmute_chat">Увімкнути звук</string>
     <string name="mute_not_synced">Вимкнення звуку не синхронізувалося — на інших пристроях може не спрацювати</string>
+    <string name="archived">Архів</string>
+    <string name="archive_chat">Архівувати</string>
+    <string name="unarchive_chat">Розархівувати</string>
+    <string name="pin_chat">Закріпити</string>
+    <string name="unpin_chat">Відкріпити</string>
+    <string name="chat_change_not_synced">Зміну не синхронізовано — на інших пристроях вона може не діяти</string>
     <string name="delete_chat_title">Видалити цей чат?</string>
     <string name="delete_chats_title">Видалити %1$d чатів?</string>
     <string name="delete_chat_media">Видалити й завантажені файли</string>

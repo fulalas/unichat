@@ -84,6 +84,15 @@
                 android:ellipsize="end" />
 
             <ImageView
+                android:id="@+id/pinIcon"
+                android:layout_width="19dp"
+                android:layout_height="19dp"
+                android:layout_marginStart="8dp"
+                android:src="@drawable/ic_pin"
+                android:importantForAccessibility="no"
+                android:visibility="gone" />
+
+            <ImageView
                 android:id="@+id/muteIcon"
                 android:layout_width="21dp"
                 android:layout_height="21dp"
