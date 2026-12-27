@@ -87,8 +87,12 @@ class ContactInfoActivity : BaseActivity(), Bridge.UiListener {
             showChatActions(leave)
             return
         }
+        val fromSender = intent.getBooleanExtra("fromSender", false)
         io.execute {
-            val actions = chatActions(chatId, chatLabel(chatId, Bridge.db.displayName(chatId))) { backToChatList() }
+            val label = chatLabel(chatId, Bridge.db.displayName(chatId))
+            val actions = ArrayList<Pair<Int, () -> Unit>>()
+            if (fromSender) actions += R.string.message_contact to { openChatScreen(chatId, label) }
+            if (Bridge.db.hasChat(chatId)) actions += chatActions(chatId, label) { backToChatList() }
             runOnUiThread { if (!isFinishing && !isDestroyed) showChatActions(actions) }
         }
     }

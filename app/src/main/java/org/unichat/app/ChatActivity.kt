@@ -322,6 +322,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             onSelectionChanged = { onSelectionChanged() },
             onDragArm = { dragSelect?.arm() },
             onPollPick = { msg, poll, index -> pickPollOption(msg, poll, index) },
+            onSenderClick = { msg -> openSenderInfo(msg) },
             onLinkTap = { url -> offerJoinGroup(url) },
         )
         lm = LinearLayoutManager(this)
@@ -2382,6 +2383,23 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         }) { id ->
             Bridge.rememberContact(id, name)
             openChatScreen(id, name)
+        }
+    }
+
+    private fun openSenderInfo(msg: MessageRow) {
+        val senderId = msg.senderId
+        if (senderId.isEmpty() || senderId == Bridge.selfIdOf(chatId)) return
+        Io.lookup.execute {
+            val target = Bridge.resolveChatId(senderId)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                startActivity(
+                    Intent(this, ContactInfoActivity::class.java)
+                        .putExtra("chatId", target)
+                        .putExtra("chatName", msg.senderName)
+                        .putExtra("fromSender", true)
+                )
+            }
         }
     }
 

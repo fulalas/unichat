@@ -53,6 +53,7 @@ class MessageAdapter(
     private val onSelectionChanged: () -> Unit = {},
     private val onDragArm: () -> Unit = {},
     private val onPollPick: (MessageRow, Poll, Int) -> Unit = { _, _, _ -> },
+    private val onSenderClick: (MessageRow) -> Unit = {},
     private val onLinkTap: (String) -> Boolean = { false },
 ) : RecyclerView.Adapter<MessageAdapter.Holder>(), DragSelectAdapter {
 
@@ -575,6 +576,10 @@ class MessageAdapter(
         holder.quotePreview.setOnClickListener {
             tappedRow(failedOpensMenu = false)?.let(onQuoteClick)
         }
+        holder.senderName.setOnClickListener {
+            tappedRow(failedOpensMenu = false)?.let(onSenderClick)
+        }
+        holder.senderName.setOnLongClickListener(longPress)
         holder.quotePreview.setOnLongClickListener(longPress)
         holder.linkPreview.setOnClickListener {
             tappedRow(failedOpensMenu = false) ?: return@setOnClickListener

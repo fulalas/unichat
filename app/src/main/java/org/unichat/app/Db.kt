@@ -796,6 +796,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
         return true
     }
 
+    fun hasChat(id: String): Boolean = chatExists(readableDatabase, id)
+
     private fun chatExists(db: SQLiteDatabase, id: String): Boolean {
         db.rawQuery("SELECT 1 FROM chats WHERE id=? LIMIT 1", arrayOf(id)).use { c ->
             return c.moveToFirst()
