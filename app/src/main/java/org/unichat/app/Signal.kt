@@ -33,6 +33,13 @@ object Signal : BridgeListener {
 
     fun sg(method: String, vararg p: Pair<String, Any?>) = Rpc.call(Rpc.SIGNAL, method, Rpc.params(*p))
 
+    private fun styleCode(style: Markup.Style) = when (style) {
+        Markup.Style.BOLD -> "b"
+        Markup.Style.ITALIC -> "i"
+        Markup.Style.STRIKE -> "s"
+        Markup.Style.CODE, Markup.Style.PRE -> "m"
+    }
+
     private fun errOf(reply: Rpc.Reply) = if (reply.ok) "" else reply.message.ifEmpty { reply.code }
 
     private fun sessionLinked() = sg("has_session").obj?.optBoolean("linked") == true
@@ -247,8 +254,10 @@ object Signal : BridgeListener {
             "latitude" to latitude, "longitude" to longitude,
         )
 
-    fun sendText(chatId: String, msgId: String, text: String, quoted: MessageRow?): String {
-        val (body, styles) = styled(text)
+    fun sendText(
+        chatId: String, msgId: String, text: String, quoted: MessageRow?, mentions: List<Mention>,
+    ): String {
+        val (body, styles) = styled(text, mentions)
         return send(
             "chat_id" to chatId, "message_id" to msgId, "text" to body, "styles" to styles,
             "quote" to quoted?.let { Rpc.quote(Triple(baseMessageId(it.id), it.text, it.senderId)) },
@@ -259,12 +268,42 @@ object Signal : BridgeListener {
     private fun preview(body: String) =
         LinkPreview.outgoing(body)?.takeIf { it.optString("url").startsWith("https://") }
 
-    private fun styled(text: String): Pair<String, String> {
+    private fun styled(text: String, mentions: List<Mention>): Pair<String, String> {
         val (plain, marks) = Markup.parse(text)
-        val styles = marks.joinToString(";") {
-            "${it.start},${it.end - it.start},${if (it.bold) "b" else "i"}"
+        val hits = mentionHits(plain, mentions.filter { isSgId(it.id) && !isPniId(it.id) })
+            .filter { h -> marks.none { it.style.literal && it.start < h.end && h.start < it.end } }
+        fun at(p: Int): Int {
+            var out = p
+            for (h in hits) {
+                when {
+                    p >= h.end -> out -= h.end - h.start - 1
+                    p > h.start -> return out - (p - h.start - 1)
+                    else -> return out
+                }
+            }
+            return out
         }
-        return plain to styles
+        val body = StringBuilder()
+        var from = 0
+        for (h in hits) {
+            body.append(plain, from, h.start).append(MENTION_MARK)
+            from = h.end
+        }
+        body.append(plain, from, plain.length)
+        val styles = marks.mapNotNull {
+            val start = at(it.start)
+            val end = at(it.end)
+            if (end > start) "$start,${end - start},${styleCode(it.style)}" else null
+        } + hits.map { "${at(it.start)},1,@${it.id}" }
+        return body.toString() to styles.joinToString(";")
+    }
+
+    private const val MENTION_MARK = '\uFFFC'
+
+    fun setAvatar(jpegPath: String, onResult: (Boolean) -> Unit) = control.execute {
+        val discoverable = appContext?.let { Prefs.sgDiscoverable(it) } ?: true
+        val ok = sg("set_avatar", "path" to jpegPath, "discoverable" to discoverable).ok
+        Bridge.runOnUi { onResult(ok) }
     }
 
     fun react(msg: MessageRow, emoji: String) =
@@ -291,8 +330,8 @@ object Signal : BridgeListener {
     fun leaveGroup(chatId: String, done: (Boolean) -> Unit) =
         ops.execute { done(linked && sg("leave_chat", "chat_id" to chatId).ok) }
 
-    fun edit(chatId: String, msgId: String, newText: String, fileId: String): Boolean {
-        val (body, styles) = styled(newText)
+    fun edit(chatId: String, msgId: String, newText: String, fileId: String, mentions: List<Mention>): Boolean {
+        val (body, styles) = styled(newText, mentions)
         val fileIds = if (fileId.isEmpty()) emptyList() else listOf(fileId) + Bridge.db.albumFileIds(chatId, msgId)
         val preview = if (fileId.isEmpty()) preview(body) else null
         return sg(
@@ -318,10 +357,11 @@ object Signal : BridgeListener {
     fun sendAttachment(
         chatId: String, msgId: String, path: String, caption: String, mime: String,
         voiceNote: Boolean = false, gif: Boolean = false, waveform: ByteArray = ByteArray(0), seconds: Int = 0,
+        viewOnce: Boolean = false,
     ): String = send(
         "chat_id" to chatId, "message_id" to msgId, "file_kind" to if (voiceNote) "voice" else "document",
         "file_path" to path, "text" to caption, "mime" to mime, "animated" to gif,
-        "waveform" to waveform, "duration_s" to seconds,
+        "waveform" to waveform, "duration_s" to seconds, "view_once" to viewOnce,
     )
 
     fun sendContact(chatId: String, msgId: String, name: String, numbers: List<String>): String =

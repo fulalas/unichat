@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="manage_accounts">Hesapları yönet</string>
     <string name="account_not_linked">Bağlı değil</string>
     <string name="account_link">Bağla</string>
     <string name="account_paused">Duraklatıldı</string>
@@ -11,7 +10,7 @@
     <string name="account_remove_body">Bu, hesabın bağlantısını keser ve sohbetlerini, mesajlarını ve indirilen dosyalarını bu cihazdan siler. Geri alınamaz.</string>
     <string name="account_remove_confirm">Kaldır</string>
     <string name="account_removed">%1$s kaldırıldı</string>
-    <string name="no_active_account">Etkin hesap yok. Hesapları yönet\'e bakın.</string>
+    <string name="no_active_account">Etkin hesap yok. Hesaplar\'a bakın.</string>
     <string name="open_on_other_account">Başka bir hesapta aç</string>
     <string name="no_number_for_chat">Bu sohbetin telefon numarası yok</string>
     <string name="signal_link_title">Signal\'e bağla</string>
@@ -223,7 +222,6 @@
     <string name="pin_chat">Sabitle</string>
     <string name="unpin_chat">Sabitlemeyi kaldır</string>
     <string name="chat_change_not_synced">Değişiklik eşitlenemedi — diğer cihazlarınızda geçerli olmayabilir</string>
-    <string name="delete_chat_title">Bu sohbet silinsin mi?</string>
     <string name="delete_chats_title">%1$d sohbet silinsin mi?</string>
     <string name="delete_chat_media">İndirilen medyayı da sil</string>
     <string name="delete_chat">Sohbeti sil</string>
@@ -480,4 +478,40 @@
         <item quantity="other">%1$d yeni mesaj</item>
     </plurals>
     <string name="no_archived_chats">Henüz arşivlenmiş sohbet yok</string>
+    <string name="format_strikethrough">Üstü çizili</string>
+    <string name="format_monospace">Eş aralıklı</string>
+    <string name="delete_chat_with_title">%1$s ile sohbet silinsin mi?</string>
+    <string name="delete_chat_tg_note">Telegram gruplarından ve kanallarından da çıkılır.</string>
+    <string name="poll_close_confirm">Bu anket bitirilsin mi?</string>
+    <string name="group_reset_link_title">Davet bağlantısı sıfırlansın mı?</string>
+    <string name="group_reset_link_body">Mevcut bağlantı artık çalışmayacak.</string>
+    <string name="group_reset">Sıfırla</string>
+    <string name="delete_for_me_title">Benden silinsin mi?</string>
+    <string name="delete_for_everyone_title">Herkes için silinsin mi?</string>
+    <string name="select_message">Seç</string>
+    <string name="no_results_found">Sonuç yok</string>
+    <string name="no_targets">Gönderilecek sohbet yok</string>
+    <string name="nothing_to_forward">İletilecek bir şey yok</string>
+    <string name="group_load_failed">Grup bilgisi yüklenemedi</string>
+    <string name="channel_info">Kanal bilgisi</string>
+    <plurals name="delete_messages_for_me">
+        <item quantity="one">%1$d mesaj benden silinsin mi?</item>
+        <item quantity="other">%1$d mesaj benden silinsin mi?</item>
+    </plurals>
+    <plurals name="delete_messages_for_everyone">
+        <item quantity="one">%1$d mesaj herkes için silinsin mi?</item>
+        <item quantity="other">%1$d mesaj herkes için silinsin mi?</item>
+    </plurals>
+    <plurals name="unfollow_channels_title">
+        <item quantity="one">%1$d kanalın takibi bırakılsın mı?</item>
+        <item quantity="other">%1$d kanalın takibi bırakılsın mı?</item>
+    </plurals>
+    <plurals name="members_more">
+        <item quantity="one">ve %1$d kişi daha</item>
+        <item quantity="other">ve %1$d kişi daha</item>
+    </plurals>
+    <string name="delete_chat_failed">Yalnızca burada silindi; diğer cihazlara bildirilemedi</string>
+    <string name="reaction_failed">Tepki gönderilemedi</string>
+    <string name="profile_photo_remove">Fotoğrafı kaldır</string>
+    <string name="profile_photo_removed">Profil fotoğrafı kaldırıldı</string>
 </resources>

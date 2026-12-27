@@ -843,13 +843,7 @@ func (c *sgConn) handleContactList(evt *events.ContactList) {
 			continue
 		}
 		isSelf := device != nil && r.ACI == device.ACI
-		name := r.ContactName
-		if name == "" {
-			name = r.Profile.Name
-		}
-		if name == "" {
-			name = r.Nickname
-		}
+		name := sgRecipientName(r)
 		if name == "" {
 			continue
 		}
@@ -947,7 +941,7 @@ func (c *sgConn) handleChatEvent(evt *events.ChatEvent) {
 			c.listener.OnPollClosed(chatID, fmt.Sprintf("%d", t.GetTargetSentTimestamp()))
 			return
 		}
-		body := sgWithMarkers(content.GetBody(), content.GetBodyRanges())
+		body := c.renderBody(client, content.GetBody(), content.GetBodyRanges())
 		msgID := fmt.Sprintf("%d", content.GetTimestamp())
 		quotedID, quotedText := "", ""
 		if q := content.GetQuote(); q != nil {
@@ -1013,7 +1007,7 @@ func (c *sgConn) handleChatEvent(evt *events.ChatEvent) {
 		edited := content.GetDataMessage()
 		c.listener.OnMessage(
 			chatID, fmt.Sprintf("%d", content.GetTargetSentTimestamp()), senderID,
-			sgWithMarkers(edited.GetBody(), edited.GetBodyRanges()), fromMe, timeSent, false, "", "", 0,
+			c.renderBody(client, edited.GetBody(), edited.GetBodyRanges()), fromMe, timeSent, false, "", "", 0,
 			0, 0, false, true, "", "", "", "", false,
 		)
 	case *signalpb.TypingMessage:
@@ -1283,10 +1277,27 @@ func sgStyleRanges(spec string) []*signalpb.BodyRange {
 			continue
 		}
 		style := signalpb.BodyRange_ITALIC
-		if f[2] == "b" {
+		switch f[2] {
+		case "b":
 			style = signalpb.BodyRange_BOLD
+		case "s":
+			style = signalpb.BodyRange_STRIKETHROUGH
+		case "m":
+			style = signalpb.BodyRange_MONOSPACE
 		}
 		s32, l32 := uint32(start), uint32(length)
+		if strings.HasPrefix(f[2], "@") {
+			aci, err := uuid.Parse(sgBareID(f[2][1:]))
+			if err != nil {
+				continue
+			}
+			out = append(out, &signalpb.BodyRange{
+				Start:           &s32,
+				Length:          &l32,
+				AssociatedValue: &signalpb.BodyRange_MentionAci{MentionAci: aci.String()},
+			})
+			continue
+		}
 		out = append(out, &signalpb.BodyRange{
 			Start:           &s32,
 			Length:          &l32,
@@ -1296,32 +1307,191 @@ func sgStyleRanges(spec string) []*signalpb.BodyRange {
 	return out
 }
 
-func sgWithMarkers(body string, ranges []*signalpb.BodyRange) string {
-	if body == "" || len(ranges) == 0 {
-		return body
+func sgMentionACI(r *signalpb.BodyRange) (uuid.UUID, bool) {
+	switch v := r.GetAssociatedValue().(type) {
+	case *signalpb.BodyRange_MentionAci:
+		u, err := uuid.Parse(v.MentionAci)
+		return u, err == nil
+	case *signalpb.BodyRange_MentionAciBinary:
+		u, err := uuid.FromBytes(v.MentionAciBinary)
+		return u, err == nil
+	}
+	return uuid.Nil, false
+}
+
+func sgRecipientName(r *types.Recipient) string {
+	if r == nil {
+		return ""
+	}
+	for _, name := range []string{r.Nickname, r.ContactName, r.Profile.Name} {
+		if name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+func (c *sgConn) mentionName(client *signalmeow.Client, aci uuid.UUID) string {
+	store, ok := client.Store.RecipientStore.(interface {
+		LoadRecipientByACI(context.Context, uuid.UUID) (*types.Recipient, error)
+	})
+	if !ok {
+		return aci.String()[:8]
+	}
+	if r, err := store.LoadRecipientByACI(context.TODO(), aci); err == nil && r != nil {
+		if name := sgRecipientName(r); name != "" {
+			return name
+		}
+		if r.E164 != "" {
+			return r.E164
+		}
+	}
+	return aci.String()[:8]
+}
+
+func (c *sgConn) renderBody(client *signalmeow.Client, body string, ranges []*signalpb.BodyRange) string {
+	type mention struct {
+		start, end int
+		text       []uint16
 	}
 	units := utf16.Encode([]rune(body))
-	at := make([][]rune, len(units)+1)
-	used := false
+	var mentions []mention
+	var styles []*signalpb.BodyRange
+	names := map[uuid.UUID]string{}
 	for _, r := range ranges {
-		style, ok := r.GetAssociatedValue().(*signalpb.BodyRange_Style_)
+		aci, ok := sgMentionACI(r)
 		if !ok {
-			continue
-		}
-		marker := '_'
-		switch style.Style {
-		case signalpb.BodyRange_BOLD:
-			marker = '*'
-		case signalpb.BodyRange_ITALIC:
-			marker = '_'
-		default:
+			styles = append(styles, r)
 			continue
 		}
 		start, end := int(r.GetStart()), int(r.GetStart()+r.GetLength())
 		if start < 0 || end > len(units) || end <= start {
 			continue
 		}
+		name, ok := names[aci]
+		if !ok {
+			name = c.mentionName(client, aci)
+			names[aci] = name
+		}
+		mentions = append(mentions, mention{start, end, utf16.Encode([]rune("@" + name))})
+	}
+	if len(mentions) == 0 {
+		return sgWithMarkers(body, ranges)
+	}
+	slices.SortFunc(mentions, func(a, b mention) int { return a.start - b.start })
+	kept := mentions[:0]
+	for _, m := range mentions {
+		if len(kept) == 0 || m.start >= kept[len(kept)-1].end {
+			kept = append(kept, m)
+		}
+	}
+	shift := func(p int) int {
+		out := p
+		for _, m := range kept {
+			switch {
+			case p >= m.end:
+				out += len(m.text) - (m.end - m.start)
+			case p > m.start:
+				return out - (p - m.start) + len(m.text)
+			default:
+				return out
+			}
+		}
+		return out
+	}
+	out := make([]uint16, 0, len(units)+16)
+	at := 0
+	for _, m := range kept {
+		out = append(out, units[at:m.start]...)
+		out = append(out, m.text...)
+		at = m.end
+	}
+	out = append(out, units[at:]...)
+	moved := make([]*signalpb.BodyRange, 0, len(styles))
+	for _, r := range styles {
+		start := shift(int(r.GetStart()))
+		end := shift(int(r.GetStart() + r.GetLength()))
+		if end <= start {
+			continue
+		}
+		s32, l32 := uint32(start), uint32(end-start)
+		moved = append(moved, &signalpb.BodyRange{Start: &s32, Length: &l32, AssociatedValue: r.GetAssociatedValue()})
+	}
+	return sgWithMarkers(string(utf16.Decode(out)), moved)
+}
+
+func sgWithMarkers(body string, ranges []*signalpb.BodyRange) string {
+	if body == "" || len(ranges) == 0 {
+		return body
+	}
+	units := utf16.Encode([]rune(body))
+	opens := make([]string, len(units)+1)
+	closes := make([]string, len(units)+1)
+	litOpens := make([]string, len(units)+1)
+	litCloses := make([]string, len(units)+1)
+	type span struct{ start, end int }
+	var literal []span
+	valid := func(r *signalpb.BodyRange) (int, int, bool) {
+		start, end := int(r.GetStart()), int(r.GetStart()+r.GetLength())
+		if start < 0 || end > len(units) || end <= start {
+			return 0, 0, false
+		}
 		if isLowSurrogate(units[start]) || (end < len(units) && isLowSurrogate(units[end])) {
+			return 0, 0, false
+		}
+		return start, end, true
+	}
+	used := false
+	for _, r := range ranges {
+		style, ok := r.GetAssociatedValue().(*signalpb.BodyRange_Style_)
+		if !ok || style.Style != signalpb.BodyRange_MONOSPACE {
+			continue
+		}
+		start, end, ok := valid(r)
+		if !ok {
+			continue
+		}
+		text := string(utf16.Decode(units[start:end]))
+		if strings.TrimSpace(text) == "" || slices.ContainsFunc(literal, func(l span) bool { return start < l.end && end > l.start }) {
+			continue
+		}
+		marker := "`"
+		if strings.Contains(text, "\n") {
+			marker = "```"
+		}
+		if strings.Contains(text, marker) {
+			continue
+		}
+		literal = append(literal, span{start, end})
+		litOpens[start] = marker
+		litCloses[end] = marker
+		used = true
+	}
+	for _, r := range ranges {
+		style, ok := r.GetAssociatedValue().(*signalpb.BodyRange_Style_)
+		if !ok {
+			continue
+		}
+		var marker string
+		switch style.Style {
+		case signalpb.BodyRange_BOLD:
+			marker = "*"
+		case signalpb.BodyRange_ITALIC:
+			marker = "_"
+		case signalpb.BodyRange_STRIKETHROUGH:
+			marker = "~"
+		default:
+			continue
+		}
+		start, end, ok := valid(r)
+		if !ok {
+			continue
+		}
+		if slices.ContainsFunc(literal, func(l span) bool {
+			inside := start >= l.start && end <= l.end
+			crosses := (start < l.start && l.start < end && end < l.end) || (l.start < start && start < l.end && l.end < end)
+			return inside || crosses
+		}) {
 			continue
 		}
 		if isSpaceUnit(units[start]) || isSpaceUnit(units[end-1]) {
@@ -1333,8 +1503,8 @@ func sgWithMarkers(body string, ranges []*signalpb.BodyRange) string {
 		if end < len(units) && isWordUnit(units[end]) {
 			continue
 		}
-		at[start] = append(at[start], marker)
-		at[end] = append([]rune{marker}, at[end]...)
+		opens[start] += marker
+		closes[end] = marker + closes[end]
 		used = true
 	}
 	if !used {
@@ -1342,7 +1512,7 @@ func sgWithMarkers(body string, ranges []*signalpb.BodyRange) string {
 	}
 	out := make([]uint16, 0, len(units)+8)
 	for i := 0; i <= len(units); i++ {
-		out = append(out, utf16.Encode(at[i])...)
+		out = append(out, utf16.Encode([]rune(litCloses[i]+closes[i]+opens[i]+litOpens[i]))...)
 		if i < len(units) {
 			out = append(out, units[i])
 		}
@@ -1414,7 +1584,7 @@ const sgMaxAttachmentBytes = 100 << 20
 
 func signalSendAttachment(
 	chatId string, msgId string, path string, caption string, mime string, voiceNote bool, gif bool,
-	waveform []byte, seconds int,
+	waveform []byte, seconds int, viewOnce bool,
 ) string {
 	c, client, _ := sgActive()
 	if client == nil {
@@ -1465,6 +1635,9 @@ func signalSendAttachment(
 	dm := &signalpb.DataMessage{
 		Timestamp:   &timestamp,
 		Attachments: []*signalpb.AttachmentPointer{ptr},
+	}
+	if viewOnce {
+		dm.IsViewOnce = proto.Bool(true)
 	}
 	if caption != "" {
 		dm.Body = proto.String(caption)
@@ -1837,7 +2010,7 @@ func signalEdit(chatId string, msgId string, newText string, styles string, file
 		return false
 	}
 	c.listener.OnMessage(
-		chatId, msgId, signalSelfID(), sgWithMarkers(newText, ranges), true, time.Now().Unix(), false,
+		chatId, msgId, signalSelfID(), c.renderBody(client, newText, ranges), true, time.Now().Unix(), false,
 		"", "", 0, 0, 0, false, true, "", "", "", "", false,
 	)
 	return true
@@ -1975,6 +2148,28 @@ func signalSetProfile(name string, about string, discoverable bool) bool {
 	}
 	if err := client.UpdateProfile(context.TODO(), name, about, discoverable); err != nil {
 		c.log(LogError, "profile update failed: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func signalSetAvatar(path string, discoverable bool) bool {
+	c, client, _ := sgActive()
+	if client == nil {
+		return false
+	}
+	data, err := readOptional(path)
+	if err != nil {
+		c.log(LogWarning, "read avatar failed: "+err.Error())
+		return false
+	}
+	p := sgMyProfile()
+	if p == nil || p.Name == "" {
+		c.log(LogWarning, "avatar update skipped: own profile unavailable")
+		return false
+	}
+	if err := client.SetProfileAvatar(context.TODO(), p.Name, p.About, discoverable, data); err != nil {
+		c.log(LogError, "avatar update failed: "+err.Error())
 		return false
 	}
 	return true

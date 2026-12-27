@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="manage_accounts">管理账号</string>
     <string name="account_not_linked">未关联</string>
     <string name="account_link">关联</string>
     <string name="account_paused">已暂停</string>
@@ -11,7 +10,7 @@
     <string name="account_remove_body">这会解除该账号的关联，并从本机删除它的聊天、消息和已下载的文件。无法撤销。</string>
     <string name="account_remove_confirm">移除</string>
     <string name="account_removed">已移除 %1$s</string>
-    <string name="no_active_account">没有在用的账号。请到「管理账号」查看。</string>
+    <string name="no_active_account">没有在用的账号。请到「账户」查看。</string>
     <string name="open_on_other_account">用另一个账号打开</string>
     <string name="no_number_for_chat">此聊天没有电话号码</string>
     <string name="signal_link_title">关联到 Signal</string>
@@ -223,7 +222,6 @@
     <string name="pin_chat">置顶</string>
     <string name="unpin_chat">取消置顶</string>
     <string name="chat_change_not_synced">无法同步此更改,其他设备上可能不会生效</string>
-    <string name="delete_chat_title">删除这个聊天？</string>
     <string name="delete_chats_title">删除 %1$d 个聊天？</string>
     <string name="delete_chat_media">同时删除已下载的媒体文件</string>
     <string name="delete_chat">删除聊天</string>
@@ -470,4 +468,36 @@
         <item quantity="other">%1$d 条新消息</item>
     </plurals>
     <string name="no_archived_chats">还没有已归档的聊天</string>
+    <string name="format_strikethrough">删除线</string>
+    <string name="format_monospace">等宽</string>
+    <string name="delete_chat_with_title">删除与 %1$s 的聊天？</string>
+    <string name="delete_chat_tg_note">也会退出 Telegram 群组和频道。</string>
+    <string name="poll_close_confirm">结束这个投票？</string>
+    <string name="group_reset_link_title">重置邀请链接？</string>
+    <string name="group_reset_link_body">当前链接将失效。</string>
+    <string name="group_reset">重置</string>
+    <string name="delete_for_me_title">仅为我删除？</string>
+    <string name="delete_for_everyone_title">为所有人删除？</string>
+    <string name="select_message">选择</string>
+    <string name="no_results_found">无结果</string>
+    <string name="no_targets">没有可发送的聊天</string>
+    <string name="nothing_to_forward">没有可转发的内容</string>
+    <string name="group_load_failed">无法加载群组信息</string>
+    <string name="channel_info">频道信息</string>
+    <plurals name="delete_messages_for_me">
+        <item quantity="other">仅为我删除 %1$d 条消息？</item>
+    </plurals>
+    <plurals name="delete_messages_for_everyone">
+        <item quantity="other">为所有人删除 %1$d 条消息？</item>
+    </plurals>
+    <plurals name="unfollow_channels_title">
+        <item quantity="other">取消关注 %1$d 个频道？</item>
+    </plurals>
+    <plurals name="members_more">
+        <item quantity="other">以及另外 %1$d 位</item>
+    </plurals>
+    <string name="delete_chat_failed">仅在此处删除，无法通知其他设备</string>
+    <string name="reaction_failed">无法发送回应</string>
+    <string name="profile_photo_remove">移除头像</string>
+    <string name="profile_photo_removed">头像已移除</string>
 </resources>

@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="manage_accounts">Gerenciar contas</string>
     <string name="account_not_linked">Não conectada</string>
     <string name="account_link">Conectar</string>
     <string name="account_paused">Pausada</string>
@@ -11,7 +10,7 @@
     <string name="account_remove_body">Isto desconecta a conta e apaga deste aparelho as conversas, mensagens e arquivos baixados. Não dá para desfazer.</string>
     <string name="account_remove_confirm">Remover</string>
     <string name="account_removed">%1$s removida</string>
-    <string name="no_active_account">Nenhuma conta ativa. Veja em Gerenciar contas.</string>
+    <string name="no_active_account">Nenhuma conta ativa. Veja em Contas.</string>
     <string name="open_on_other_account">Abrir em outra conta</string>
     <string name="no_number_for_chat">Esta conversa não tem número de telefone</string>
     <string name="signal_link_title">Conectar ao Signal</string>
@@ -223,7 +222,6 @@
     <string name="pin_chat">Fixar</string>
     <string name="unpin_chat">Desafixar</string>
     <string name="chat_change_not_synced">Não foi possível sincronizar a mudança — ela pode não valer nos seus outros aparelhos</string>
-    <string name="delete_chat_title">Apagar esta conversa?</string>
     <string name="delete_chats_title">Apagar %1$d conversas?</string>
     <string name="delete_chat_media">Apagar também as mídias baixadas</string>
     <string name="delete_chat">Apagar conversa</string>
@@ -481,4 +479,44 @@
         <item quantity="other">%1$d novas mensagens</item>
     </plurals>
     <string name="no_archived_chats">Nenhuma conversa arquivada ainda</string>
+    <string name="format_strikethrough">Tachado</string>
+    <string name="format_monospace">Monoespaçado</string>
+    <string name="delete_chat_with_title">Apagar a conversa com %1$s?</string>
+    <string name="delete_chat_tg_note">Também sai dos grupos e canais do Telegram.</string>
+    <string name="poll_close_confirm">Encerrar esta enquete?</string>
+    <string name="group_reset_link_title">Redefinir o link de convite?</string>
+    <string name="group_reset_link_body">O link atual vai parar de funcionar.</string>
+    <string name="group_reset">Redefinir</string>
+    <string name="delete_for_me_title">Apagar para mim?</string>
+    <string name="delete_for_everyone_title">Apagar para todos?</string>
+    <string name="select_message">Selecionar</string>
+    <string name="no_results_found">Nenhum resultado</string>
+    <string name="no_targets">Nenhuma conversa para enviar</string>
+    <string name="nothing_to_forward">Nada para encaminhar</string>
+    <string name="group_load_failed">Não deu para carregar os dados do grupo</string>
+    <string name="channel_info">Dados do canal</string>
+    <plurals name="delete_messages_for_me">
+        <item quantity="one">Apagar %1$d mensagem para mim?</item>
+        <item quantity="many">Apagar %1$d mensagens para mim?</item>
+        <item quantity="other">Apagar %1$d mensagens para mim?</item>
+    </plurals>
+    <plurals name="delete_messages_for_everyone">
+        <item quantity="one">Apagar %1$d mensagem para todos?</item>
+        <item quantity="many">Apagar %1$d mensagens para todos?</item>
+        <item quantity="other">Apagar %1$d mensagens para todos?</item>
+    </plurals>
+    <plurals name="unfollow_channels_title">
+        <item quantity="one">Deixar de seguir %1$d canal?</item>
+        <item quantity="many">Deixar de seguir %1$d canais?</item>
+        <item quantity="other">Deixar de seguir %1$d canais?</item>
+    </plurals>
+    <plurals name="members_more">
+        <item quantity="one">e mais %1$d</item>
+        <item quantity="many">e mais %1$d</item>
+        <item quantity="other">e mais %1$d</item>
+    </plurals>
+    <string name="delete_chat_failed">Apagado só aqui: não deu para avisar os outros aparelhos</string>
+    <string name="reaction_failed">Não deu para enviar a reação</string>
+    <string name="profile_photo_remove">Remover foto</string>
+    <string name="profile_photo_removed">Foto do perfil removida</string>
 </resources>

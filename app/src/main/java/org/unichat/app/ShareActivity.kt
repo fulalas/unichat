@@ -34,7 +34,7 @@ class ShareActivity : BaseActivity() {
         io.execute {
             val (labels, ids) = targetChoices()
             if (ids.isEmpty()) {
-                runOnUiThread { failAndFinish(R.string.no_chats) }
+                runOnUiThread { failAndFinish(R.string.no_targets) }
                 return@execute
             }
             runOnUiThread {

@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="manage_accounts">Konten verwalten</string>
     <string name="account_not_linked">Nicht verbunden</string>
     <string name="account_link">Verbinden</string>
     <string name="account_paused">Pausiert</string>
@@ -11,7 +10,7 @@
     <string name="account_remove_body">Das trennt das Konto und löscht seine Chats, Nachrichten und heruntergeladenen Dateien von diesem Gerät. Das lässt sich nicht rückgängig machen.</string>
     <string name="account_remove_confirm">Entfernen</string>
     <string name="account_removed">%1$s entfernt</string>
-    <string name="no_active_account">Kein aktives Konto. Schau unter „Konten verwalten“.</string>
+    <string name="no_active_account">Kein aktives Konto. Schau unter „Konten“.</string>
     <string name="open_on_other_account">In einem anderen Konto öffnen</string>
     <string name="no_number_for_chat">Für diesen Chat gibt es keine Telefonnummer</string>
     <string name="signal_link_title">Mit Signal verbinden</string>
@@ -223,7 +222,6 @@
     <string name="pin_chat">Anheften</string>
     <string name="unpin_chat">Lösen</string>
     <string name="chat_change_not_synced">Änderung konnte nicht synchronisiert werden – sie gilt evtl. nicht auf deinen anderen Geräten</string>
-    <string name="delete_chat_title">Diesen Chat löschen?</string>
     <string name="delete_chats_title">%1$d Chats löschen?</string>
     <string name="delete_chat_media">Auch heruntergeladene Medien löschen</string>
     <string name="delete_chat">Chat löschen</string>
@@ -480,4 +478,40 @@
         <item quantity="other">%1$d neue Nachrichten</item>
     </plurals>
     <string name="no_archived_chats">Noch keine archivierten Chats</string>
+    <string name="format_strikethrough">Durchgestrichen</string>
+    <string name="format_monospace">Monospace</string>
+    <string name="delete_chat_with_title">Chat mit %1$s löschen?</string>
+    <string name="delete_chat_tg_note">Telegram-Gruppen und -Kanäle werden auch verlassen.</string>
+    <string name="poll_close_confirm">Diese Umfrage beenden?</string>
+    <string name="group_reset_link_title">Einladungslink zurücksetzen?</string>
+    <string name="group_reset_link_body">Der aktuelle Link funktioniert dann nicht mehr.</string>
+    <string name="group_reset">Zurücksetzen</string>
+    <string name="delete_for_me_title">Für mich löschen?</string>
+    <string name="delete_for_everyone_title">Für alle löschen?</string>
+    <string name="select_message">Auswählen</string>
+    <string name="no_results_found">Keine Ergebnisse</string>
+    <string name="no_targets">Keine Chats zum Senden</string>
+    <string name="nothing_to_forward">Nichts zum Weiterleiten</string>
+    <string name="group_load_failed">Gruppeninfo konnte nicht geladen werden</string>
+    <string name="channel_info">Kanalinfo</string>
+    <plurals name="delete_messages_for_me">
+        <item quantity="one">%1$d Nachricht für mich löschen?</item>
+        <item quantity="other">%1$d Nachrichten für mich löschen?</item>
+    </plurals>
+    <plurals name="delete_messages_for_everyone">
+        <item quantity="one">%1$d Nachricht für alle löschen?</item>
+        <item quantity="other">%1$d Nachrichten für alle löschen?</item>
+    </plurals>
+    <plurals name="unfollow_channels_title">
+        <item quantity="one">%1$d Kanal nicht mehr folgen?</item>
+        <item quantity="other">%1$d Kanälen nicht mehr folgen?</item>
+    </plurals>
+    <plurals name="members_more">
+        <item quantity="one">und %1$d weiteres</item>
+        <item quantity="other">und %1$d weitere</item>
+    </plurals>
+    <string name="delete_chat_failed">Nur hier gelöscht – die anderen Geräte konnten nicht benachrichtigt werden</string>
+    <string name="reaction_failed">Reaktion konnte nicht gesendet werden</string>
+    <string name="profile_photo_remove">Foto entfernen</string>
+    <string name="profile_photo_removed">Profilbild entfernt</string>
 </resources>

@@ -372,7 +372,8 @@ object Bridge : BridgeListener {
     private val sgExporting = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     private val WA_VIEW_ONCE = setOf("image", "video", "audio")
-    private val TG_VIEW_ONCE = setOf("image", "video")
+    private val SG_VIEW_ONCE = setOf("image", "video")
+    private val TG_VIEW_ONCE = setOf("image", "video", "audio")
 
     private fun proto(chatId: String): Protocol = transport(Accounts.ofChat(chatId).proto)
 
@@ -386,18 +387,18 @@ object Bridge : BridgeListener {
         override fun sendText(
             chatId: String, msgId: String, text: String, quoted: MessageRow?,
             mentions: List<Mention>,
-        ): String = Signal.sendText(chatId, msgId, text, quoted)
+        ): String = Signal.sendText(chatId, msgId, text, quoted, mentions)
 
         override fun sendImage(
             chatId: String, msgId: String, path: String, caption: String, quoted: MessageRow?,
             viewOnce: Boolean,
         ): String =
-            Signal.sendAttachment(chatId, msgId, path, caption, mimeOfPath(path, "image/jpeg"))
+            Signal.sendAttachment(chatId, msgId, path, caption, mimeOfPath(path, "image/jpeg"), viewOnce = viewOnce)
         override fun sendVideo(
             chatId: String, msgId: String, path: String, caption: String, quoted: MessageRow?,
             viewOnce: Boolean,
         ): String =
-            Signal.sendAttachment(chatId, msgId, path, caption, mimeOfPath(path, "video/mp4"))
+            Signal.sendAttachment(chatId, msgId, path, caption, mimeOfPath(path, "video/mp4"), viewOnce = viewOnce)
         override fun sendGif(
             chatId: String, msgId: String, path: String, caption: String, quoted: MessageRow?,
         ): String = Signal.sendAttachment(
@@ -437,7 +438,7 @@ object Bridge : BridgeListener {
         override val ackOnSend = true
 
         override fun edit(msg: MessageRow, newText: String, mentions: List<Mention>) =
-            Signal.edit(msg.chatId, msg.id, newText, msg.fileId)
+            Signal.edit(msg.chatId, msg.id, newText, msg.fileId, mentions)
 
         override fun canEditCaption(msg: MessageRow) =
             msg.id.toLongOrNull() != null
@@ -456,7 +457,7 @@ object Bridge : BridgeListener {
         override fun react(msg: MessageRow, emoji: String) = Signal.react(msg, emoji)
 
         override fun setMuted(chatId: String, muted: Boolean) {
-            db.setMuted(chatId, muted)
+            if (db.setMuted(chatId, muted)) notifyChatsChanged()
         }
         override fun markChatRead(chatId: String) = Signal.markChatRead(chatId)
         override fun markVoicePlayed(msg: MessageRow) {}
@@ -491,7 +492,7 @@ object Bridge : BridgeListener {
 
         override val consumesStagingInput = false
 
-        override fun viewOnceKinds(chatId: String) = emptySet<String>()
+        override fun viewOnceKinds(chatId: String) = SG_VIEW_ONCE
 
         override fun sendPoll(
             chatId: String, msgId: String, question: String, options: List<String>, multi: Boolean,
@@ -674,6 +675,7 @@ object Bridge : BridgeListener {
                 )
             ) {
                 Log.w(TAG, "reaction failed for chat ${msg.chatId}")
+                toastUi(R.string.reaction_failed)
             }
         }
 
@@ -877,7 +879,7 @@ object Bridge : BridgeListener {
         override fun sendAudio(
             chatId: String, msgId: String, path: String, seconds: Int, quoted: MessageRow?,
             waveform: ByteArray, viewOnce: Boolean,
-        ): String = Tg.sendAudio(chatId, path, seconds, quoted?.id ?: "", waveform)
+        ): String = Tg.sendAudio(chatId, path, seconds, quoted?.id ?: "", waveform, viewOnce)
 
         override fun sendDocument(
             chatId: String, msgId: String, path: String, name: String, mime: String,
@@ -966,6 +968,8 @@ object Bridge : BridgeListener {
 
         override fun viewOnceKinds(chatId: String): Set<String> =
             if (isGroupId(chatId) || isTgSelfChat(chatId)) emptySet() else TG_VIEW_ONCE
+
+        override fun canPost(chatId: String): Boolean = Tg.canPost(chatId)
 
 
         override fun sendPoll(
@@ -1316,6 +1320,8 @@ object Bridge : BridgeListener {
     fun canLeave(chatId: String): Boolean =
         (isGroupId(chatId) || isNewsletterId(chatId)) && !db.hasLeft(chatId)
 
+    fun isChannel(chatId: String): Boolean = isNewsletterId(chatId) || (isTg(chatId) && Tg.isChannel(chatId))
+
     fun leaveChat(chatId: String, delete: Boolean, deleteMedia: Boolean) = protoExecutor(chatId).execute {
         proto(chatId).leaveChat(chatId) { ok ->
             if (!ok) {
@@ -1370,23 +1376,22 @@ object Bridge : BridgeListener {
     }
 
     fun setArchived(chatId: String, archived: Boolean) {
-        var wasPinned = false
+        if (archived && db.isPinned(chatId)) setPinned(chatId, false)
         changeChat(
-            apply = {
-                wasPinned = db.isPinned(chatId)
-                db.setArchived(chatId, archived)
-                if (archived) db.setPinned(chatId, false)
-            },
+            apply = { db.setArchived(chatId, archived) },
             sync = { proto(chatId).setArchived(chatId, archived) },
-            undo = { db.setArchived(chatId, !archived); db.setPinned(chatId, wasPinned) },
+            undo = { db.setArchived(chatId, !archived) },
         )
     }
 
-    fun setPinned(chatId: String, pinned: Boolean) = changeChat(
-        apply = { db.setPinned(chatId, pinned) },
-        sync = { proto(chatId).setPinned(chatId, pinned) },
-        undo = { db.setPinned(chatId, !pinned) },
-    )
+    fun setPinned(chatId: String, pinned: Boolean) {
+        if (pinned && db.isArchived(chatId)) return
+        changeChat(
+            apply = { db.setPinned(chatId, pinned) },
+            sync = { proto(chatId).setPinned(chatId, pinned) },
+            undo = { db.setPinned(chatId, !pinned) },
+        )
+    }
 
     private fun setMutedWa(chatId: String, muted: Boolean) {
         val storedLocally = db.setMuted(chatId, muted)

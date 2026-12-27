@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="manage_accounts">Zarządzaj kontami</string>
     <string name="account_not_linked">Niepołączone</string>
     <string name="account_link">Połącz</string>
     <string name="account_paused">Wstrzymane</string>
@@ -11,7 +10,7 @@
     <string name="account_remove_body">To odłączy konto i usunie z tego urządzenia jego czaty, wiadomości i pobrane pliki. Nie da się tego cofnąć.</string>
     <string name="account_remove_confirm">Usuń</string>
     <string name="account_removed">Usunięto %1$s</string>
-    <string name="no_active_account">Brak aktywnego konta. Zajrzyj do „Zarządzaj kontami”.</string>
+    <string name="no_active_account">Brak aktywnego konta. Zajrzyj do „Konta”.</string>
     <string name="open_on_other_account">Otwórz na innym koncie</string>
     <string name="no_number_for_chat">Ten czat nie ma numeru telefonu</string>
     <string name="signal_link_title">Połącz z Signal</string>
@@ -223,7 +222,6 @@
     <string name="pin_chat">Przypnij</string>
     <string name="unpin_chat">Odepnij</string>
     <string name="chat_change_not_synced">Nie udało się zsynchronizować zmiany — może nie działać na innych urządzeniach</string>
-    <string name="delete_chat_title">Usunąć ten czat?</string>
     <string name="delete_chats_title">Usunąć %1$d czatów?</string>
     <string name="delete_chat_media">Usuń też pobrane multimedia</string>
     <string name="delete_chat">Usuń czat</string>
@@ -500,4 +498,48 @@
         <item quantity="other">%1$d nowej wiadomości</item>
     </plurals>
     <string name="no_archived_chats">Brak zarchiwizowanych czatów</string>
+    <string name="format_strikethrough">Przekreślenie</string>
+    <string name="format_monospace">Czcionka o stałej szerokości</string>
+    <string name="delete_chat_with_title">Usunąć czat z %1$s?</string>
+    <string name="delete_chat_tg_note">Grupy i kanały Telegrama też zostaną opuszczone.</string>
+    <string name="poll_close_confirm">Zakończyć tę ankietę?</string>
+    <string name="group_reset_link_title">Zresetować link z zaproszeniem?</string>
+    <string name="group_reset_link_body">Obecny link przestanie działać.</string>
+    <string name="group_reset">Zresetuj</string>
+    <string name="delete_for_me_title">Usunąć u mnie?</string>
+    <string name="delete_for_everyone_title">Usunąć u wszystkich?</string>
+    <string name="select_message">Zaznacz</string>
+    <string name="no_results_found">Brak wyników</string>
+    <string name="no_targets">Brak czatów, do których można wysłać</string>
+    <string name="nothing_to_forward">Nie ma czego przekazać</string>
+    <string name="group_load_failed">Nie udało się wczytać danych grupy</string>
+    <string name="channel_info">Dane kanału</string>
+    <plurals name="delete_messages_for_me">
+        <item quantity="one">Usunąć %1$d wiadomość u mnie?</item>
+        <item quantity="few">Usunąć %1$d wiadomości u mnie?</item>
+        <item quantity="many">Usunąć %1$d wiadomości u mnie?</item>
+        <item quantity="other">Usunąć %1$d wiadomości u mnie?</item>
+    </plurals>
+    <plurals name="delete_messages_for_everyone">
+        <item quantity="one">Usunąć %1$d wiadomość u wszystkich?</item>
+        <item quantity="few">Usunąć %1$d wiadomości u wszystkich?</item>
+        <item quantity="many">Usunąć %1$d wiadomości u wszystkich?</item>
+        <item quantity="other">Usunąć %1$d wiadomości u wszystkich?</item>
+    </plurals>
+    <plurals name="unfollow_channels_title">
+        <item quantity="one">Przestać obserwować %1$d kanał?</item>
+        <item quantity="few">Przestać obserwować %1$d kanały?</item>
+        <item quantity="many">Przestać obserwować %1$d kanałów?</item>
+        <item quantity="other">Przestać obserwować %1$d kanału?</item>
+    </plurals>
+    <plurals name="members_more">
+        <item quantity="one">i %1$d więcej</item>
+        <item quantity="few">i %1$d więcej</item>
+        <item quantity="many">i %1$d więcej</item>
+        <item quantity="other">i %1$d więcej</item>
+    </plurals>
+    <string name="delete_chat_failed">Usunięto tylko tutaj – nie udało się powiadomić innych urządzeń</string>
+    <string name="reaction_failed">Nie udało się wysłać reakcji</string>
+    <string name="profile_photo_remove">Usuń zdjęcie</string>
+    <string name="profile_photo_removed">Usunięto zdjęcie profilowe</string>
 </resources>

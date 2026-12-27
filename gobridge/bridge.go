@@ -1971,6 +1971,13 @@ func setAbout(connId int, text string) bool {
 	return true
 }
 
+func readOptional(path string) ([]byte, error) {
+	if path == "" {
+		return nil, nil
+	}
+	return os.ReadFile(path)
+}
+
 func setProfilePicture(connId int, jpegPath string) bool {
 	c := getConn(connId)
 	if c == nil {
@@ -1980,7 +1987,7 @@ func setProfilePicture(connId int, jpegPath string) bool {
 	if client.Store.ID == nil {
 		return false
 	}
-	data, err := os.ReadFile(jpegPath)
+	data, err := readOptional(jpegPath)
 	if err != nil {
 		c.log(LogWarning, fmt.Sprintf("read avatar error %v", err))
 		return false

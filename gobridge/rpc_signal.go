@@ -24,7 +24,7 @@ func sgSendKind(p sendParams) (any, error) {
 		id = signalSendTextQuoted(p.ChatID, p.MessageID, p.Text, p.Styles, qid, qtext, qsender, p.LinkPreview)
 	case "photo", "video", "voice", "document", "sticker":
 		id = signalSendAttachment(p.ChatID, p.MessageID, p.FilePath, p.Text, p.Mime, p.FileKind == "voice", p.Animated,
-			p.Waveform, p.DurationS)
+			p.Waveform, p.DurationS, p.ViewOnce)
 	case "location":
 		id = signalSendLocation(p.ChatID, p.MessageID, p.Latitude, p.Longitude)
 	case "contact":
@@ -127,6 +127,9 @@ var sgMethods = map[string]rpcHandler{
 	}),
 	"update_profile": method(func(_ int, p textParam) (any, error) {
 		return okIf(signalSetProfile(p.Name, p.About, p.Discoverable))
+	}),
+	"set_avatar": method(func(_ int, p textParam) (any, error) {
+		return okIf(signalSetAvatar(p.Path, p.Discoverable))
 	}),
 	"set_discoverable": method(func(_ int, p textParam) (any, error) { return okIf(signalSetDiscoverable(p.Enabled)) }),
 	"chat_for_phone": method(func(_ int, p textParam) (any, error) {

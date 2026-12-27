@@ -15,6 +15,7 @@ class ChatListAdapter(
     private val onAvatarClick: (ChatRow) -> Unit,
     private val onSelectionChanged: () -> Unit = {},
     private val onDragArm: () -> Unit = {},
+    private val canSelect: (ChatRow) -> Boolean = { true },
 ) : RecyclerView.Adapter<ChatListAdapter.Holder>(), DragSelectAdapter {
 
     companion object {
@@ -47,7 +48,7 @@ class ChatListAdapter(
     private val selection = Selection<ChatRow>(
         rows = { chats }, idOf = { it.id },
         notifyAt = { notifyItemChanged(it) }, onChanged = { onSelectionChanged() },
-        canSelect = { !PhoneBook.isPhoneEntry(it.id) && it.id != ARCHIVED_ROW_ID },
+        canSelect = { !PhoneBook.isPhoneEntry(it.id) && it.id != ARCHIVED_ROW_ID && canSelect(it) },
     )
 
     val selectionMode: Boolean get() = selection.active

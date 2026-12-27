@@ -10,7 +10,6 @@ import android.view.MenuItem
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import android.widget.Toast
 import androidx.appcompat.widget.SearchView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -68,7 +67,7 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
                 when {
                     chat.id == ChatListAdapter.ARCHIVED_ROW_ID -> setShowArchived(true)
                     PhoneBook.isPhoneEntry(chat.id) -> openPhoneEntry(chat)
-                    else -> openChat(chat.id, chat.name)
+                    else -> openChatScreen(chat.id, chat.name)
                 }
             },
             onAvatarClick = { chat ->
@@ -79,6 +78,7 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
             },
             onSelectionChanged = { onSelectionChanged() },
             onDragArm = { dragSelect?.arm() },
+            canSelect = { it.id in realChatIds },
         )
         lm = LinearLayoutManager(this)
         chatList.layoutManager = lm
@@ -101,6 +101,18 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
         Bridge.connect()
 
         Bridge.addListener(this)
+        findViewById<View>(androidx.appcompat.R.id.action_bar)?.setOnClickListener { scrollToNextUnread() }
+    }
+
+    private fun scrollToNextUnread() {
+        val count = adapter.itemCount
+        if (count == 0) return
+        val first = lm.findFirstVisibleItemPosition().coerceAtLeast(0)
+        val target = (1..count).map { (first + it) % count }.firstOrNull {
+            val row = adapter.rowAt(it)
+            row != null && row.id != ChatListAdapter.ARCHIVED_ROW_ID && row.unread > 0
+        } ?: return
+        lm.scrollToPositionWithOffset(target, 0)
     }
 
     override fun onStart() {
@@ -165,6 +177,7 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
     }
 
     private var allChats: List<ChatRow> = emptyList()
+    private var realChatIds: Set<String> = emptySet()
     private var query: String = ""
     private var contactsAsked = false
     private var started = false
@@ -226,6 +239,7 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
             runOnUiThread {
                 if (archivedView != showArchived) return@runOnUiThread
                 allChats = rows
+                realChatIds = rows.mapTo(HashSet()) { it.id }
                 applyFilter()
             }
         }
@@ -278,17 +292,10 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
         watched.addAll(wanted)
     }
 
-    private fun openChat(chatId: String, name: String) {
-        val intent = Intent(this, ChatActivity::class.java)
-        intent.putExtra("chatId", chatId)
-        intent.putExtra("chatName", name)
-        startActivity(intent)
-    }
-
     private fun openPhoneEntry(chat: ChatRow) = ProtoPicker.pick(this) { proto ->
         resolveNumberThenOpen(Accounts.of(proto), PhoneBook.numberOf(chat.id)) { id ->
             Bridge.rememberContact(id, chat.name)
-            openChat(id, chat.name)
+            openChatScreen(id, chat.name)
         }
     }
 
@@ -342,7 +349,7 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
                     }
                 val results = known + newOnes
                 submitChats(results)
-                emptyText.setText(R.string.no_chats)
+                emptyText.setText(R.string.no_results_found)
                 emptyText.visibility = if (results.isEmpty()) View.VISIBLE else View.GONE
             }
         }
@@ -529,17 +536,17 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
 
     private val selectionCallback = object : androidx.appcompat.view.ActionMode.Callback {
         override fun onCreateActionMode(mode: androidx.appcompat.view.ActionMode, menu: Menu): Boolean {
-            menu.add(0, M_MUTE, 0, R.string.mute_chat).apply {
+            menu.add(0, M_PIN, 0, R.string.pin_chat)
+            menu.add(0, M_MUTE, 1, R.string.mute_chat).apply {
                 setIcon(R.drawable.ic_mute)
                 setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             }
-            menu.add(0, M_DELETE, 1, R.string.delete_chat).apply {
+            menu.add(0, M_ARCHIVE, 2, R.string.archive_chat)
+            menu.add(0, M_OPEN_OTHER, 3, R.string.open_on_other_account)
+            menu.add(0, M_DELETE, 4, R.string.delete_chat).apply {
                 setIcon(R.drawable.ic_delete)
                 setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             }
-            menu.add(0, M_ARCHIVE, 2, R.string.archive_chat)
-            menu.add(0, M_PIN, 3, R.string.pin_chat)
-            menu.add(0, M_OPEN_OTHER, 4, R.string.open_on_other_account)
             menu.add(0, M_LEAVE, 5, R.string.leave_chat)
             return true
         }
@@ -553,10 +560,11 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
             }
             menu.findItem(M_ARCHIVE)?.setTitle(if (showArchived) R.string.unarchive_chat else R.string.archive_chat)
             menu.findItem(M_PIN)?.apply {
-                isVisible = !showArchived
-                setTitle(if (chats.all { it.pinned }) R.string.unpin_chat else R.string.pin_chat)
+                val unpinning = chats.all { it.pinned }
+                isVisible = !showArchived || unpinning
+                setTitle(if (unpinning) R.string.unpin_chat else R.string.pin_chat)
             }
-            menu.findItem(M_OPEN_OTHER)?.isVisible = chats.size == 1 && !chats[0].isGroup
+            menu.findItem(M_OPEN_OTHER)?.isVisible = chats.size == 1 && canOpenOnOtherAccount(chats[0].id)
             menu.findItem(M_LEAVE)?.apply {
                 isVisible = chats.all { Bridge.canLeave(it.id) }
                 if (isVisible) setTitle(leaveLabel(chats.map { it.id }))
@@ -582,9 +590,9 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
                     for (chat in chats) if (chat.pinned != pin) Bridge.setPinned(chat.id, pin)
                     mode.finish()
                 }
-                M_DELETE -> deleteChatDialog(this@MainActivity, chats.map { it.id }) { actionMode?.finish() }.show()
-                M_LEAVE -> leaveChatDialog(this@MainActivity, chats.map { it.id }) { actionMode?.finish() }.show()
-                M_OPEN_OTHER -> { openOnOtherAccount(chats[0]); mode.finish() }
+                M_DELETE -> deleteChatDialog(this@MainActivity, chats.map { it.id }) { actionMode?.finish() }
+                M_LEAVE -> leaveChatDialog(this@MainActivity, chats.map { it.id }) { actionMode?.finish() }
+                M_OPEN_OTHER -> { openOnOtherAccount(chats[0].id, chats[0].displayLabel()); mode.finish() }
             }
             return true
         }
@@ -592,26 +600,6 @@ class MainActivity : BaseActivity(), Bridge.UiListener {
         override fun onDestroyActionMode(mode: androidx.appcompat.view.ActionMode) {
             actionMode = null
             adapter.clearSelection()
-        }
-    }
-
-    private fun openOnOtherAccount(chat: ChatRow) {
-        val own = Accounts.ofChat(chat.id).proto
-        val digits = Bridge.db.contactPhone(chat.id).ifEmpty {
-            if (isPhoneId(chat.id)) chat.id.substringBefore('@') else ""
-        }
-        if (digits.isEmpty()) {
-            Toast.makeText(this, R.string.no_number_for_chat, Toast.LENGTH_SHORT).show()
-            return
-        }
-        val others = ProtoPicker.active().filter { it != own }
-        val label = chat.displayLabel()
-        val name = if (label == chat.id) "" else label
-        ProtoPicker.pickFrom(this, others) { proto ->
-            resolveNumberThenOpen(Accounts.of(proto), "+" + digits.removePrefix("+")) { id ->
-                Bridge.rememberContact(id, name)
-                openChat(id, name.ifEmpty { label })
-            }
         }
     }
 

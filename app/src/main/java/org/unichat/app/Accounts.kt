@@ -46,7 +46,6 @@ interface Account {
     fun chatIdForCardId(cardId: String): String
 
     val serverSearch: Boolean get() = false
-    val historySync: Boolean get() = true
 
     fun label(ctx: Context): String = ctx.getString(labelRes)
 }
@@ -153,7 +152,7 @@ private object TgAccount : Account {
     override fun setPrivacySetting(name: String, value: String, onResult: (Boolean) -> Unit) =
         Tg.async({ Tg.setPrivacySetting(name, value) }, onResult)
 
-    override val privacyKeys = setOf("last", "profile", "status")
+    override val privacyKeys = setOf("last", "profile", "status", "findphone")
 
     override fun chatIdForNumber(number: String) = Tg.createChatByPhone(number)
     override val notOnNetworkRes = R.string.not_on_telegram
@@ -188,10 +187,9 @@ private object SgAccount : Account {
     override fun setAbout(text: String, onResult: (Boolean) -> Unit) =
         Signal.setProfile(null, text, onResult)
 
-    override val supportsProfilePicture = false
-    override fun setProfilePicture(jpegPath: String, onResult: (Boolean) -> Unit) {
-        Bridge.runOnUi { onResult(false) }
-    }
+    override val supportsProfilePicture = true
+    override fun setProfilePicture(jpegPath: String, onResult: (Boolean) -> Unit) =
+        Signal.setAvatar(jpegPath, onResult)
 
     override fun fetchPrivacySettings(onResult: (Map<String, String>?) -> Unit) {
         val settings = Signal.privacySettings().ifEmpty { null }
@@ -206,6 +204,4 @@ private object SgAccount : Account {
     override val notOnNetworkRes = R.string.not_on_signal
 
     override fun chatIdForCardId(cardId: String) = ""
-
-    override val historySync = false
 }

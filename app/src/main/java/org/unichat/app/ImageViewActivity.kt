@@ -374,14 +374,15 @@ class ImageViewActivity : BaseActivity(), Bridge.UiListener {
             Toast.makeText(this, R.string.share_failed, Toast.LENGTH_SHORT).show()
             return
         }
-        val (uri, mime) = providedFile(file, "image/*") ?: run {
-            Toast.makeText(this, R.string.share_failed, Toast.LENGTH_SHORT).show()
-            return
+        val msg = currentMsg()
+        Io.executor.execute {
+            val caption = msg?.let { Bridge.db.messagesByIds(it.chatId, listOf(it.id)).firstOrNull()?.text }.orEmpty()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (!shareFile(file, "image/*", caption)) {
+                    Toast.makeText(this, R.string.share_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
         }
-        val intent = Intent(Intent.ACTION_SEND)
-        intent.type = mime
-        intent.putExtra(Intent.EXTRA_STREAM, uri)
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        startActivity(Intent.createChooser(intent, getString(R.string.share)))
     }
 }

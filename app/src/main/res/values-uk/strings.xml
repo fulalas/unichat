@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="manage_accounts">Керування акаунтами</string>
     <string name="account_not_linked">Не підключено</string>
     <string name="account_link">Підключити</string>
     <string name="account_paused">На паузі</string>
@@ -11,7 +10,7 @@
     <string name="account_remove_body">Акаунт буде відключено, а його чати, повідомлення й завантажені файли видалено з цього пристрою. Скасувати не вийде.</string>
     <string name="account_remove_confirm">Видалити</string>
     <string name="account_removed">%1$s видалено</string>
-    <string name="no_active_account">Немає активних акаунтів. Загляньте в «Керування акаунтами».</string>
+    <string name="no_active_account">Немає активних акаунтів. Загляньте в «Облікові записи».</string>
     <string name="open_on_other_account">Відкрити в іншому акаунті</string>
     <string name="no_number_for_chat">У цього чату немає номера телефону</string>
     <string name="signal_link_title">Підключити Signal</string>
@@ -223,7 +222,6 @@
     <string name="pin_chat">Закріпити</string>
     <string name="unpin_chat">Відкріпити</string>
     <string name="chat_change_not_synced">Зміну не синхронізовано — на інших пристроях вона може не діяти</string>
-    <string name="delete_chat_title">Видалити цей чат?</string>
     <string name="delete_chats_title">Видалити %1$d чатів?</string>
     <string name="delete_chat_media">Видалити й завантажені файли</string>
     <string name="delete_chat">Видалити чат</string>
@@ -500,4 +498,48 @@
         <item quantity="other">%1$d нового повідомлення</item>
     </plurals>
     <string name="no_archived_chats">Поки немає архівних чатів</string>
+    <string name="format_strikethrough">Закреслений</string>
+    <string name="format_monospace">Моноширинний</string>
+    <string name="delete_chat_with_title">Видалити чат із %1$s?</string>
+    <string name="delete_chat_tg_note">З груп і каналів Telegram ви теж вийдете.</string>
+    <string name="poll_close_confirm">Завершити це опитування?</string>
+    <string name="group_reset_link_title">Скинути посилання-запрошення?</string>
+    <string name="group_reset_link_body">Поточне посилання перестане працювати.</string>
+    <string name="group_reset">Скинути</string>
+    <string name="delete_for_me_title">Видалити в мене?</string>
+    <string name="delete_for_everyone_title">Видалити в усіх?</string>
+    <string name="select_message">Вибрати</string>
+    <string name="no_results_found">Нічого не знайдено</string>
+    <string name="no_targets">Немає куди надіслати</string>
+    <string name="nothing_to_forward">Нічого пересилати</string>
+    <string name="group_load_failed">Не вдалося завантажити дані групи</string>
+    <string name="channel_info">Про канал</string>
+    <plurals name="delete_messages_for_me">
+        <item quantity="one">Видалити %1$d повідомлення в мене?</item>
+        <item quantity="few">Видалити %1$d повідомлення в мене?</item>
+        <item quantity="many">Видалити %1$d повідомлень у мене?</item>
+        <item quantity="other">Видалити %1$d повідомлення в мене?</item>
+    </plurals>
+    <plurals name="delete_messages_for_everyone">
+        <item quantity="one">Видалити %1$d повідомлення в усіх?</item>
+        <item quantity="few">Видалити %1$d повідомлення в усіх?</item>
+        <item quantity="many">Видалити %1$d повідомлень в усіх?</item>
+        <item quantity="other">Видалити %1$d повідомлення в усіх?</item>
+    </plurals>
+    <plurals name="unfollow_channels_title">
+        <item quantity="one">Відписатися від %1$d каналу?</item>
+        <item quantity="few">Відписатися від %1$d каналів?</item>
+        <item quantity="many">Відписатися від %1$d каналів?</item>
+        <item quantity="other">Відписатися від %1$d каналу?</item>
+    </plurals>
+    <plurals name="members_more">
+        <item quantity="one">і ще %1$d</item>
+        <item quantity="few">і ще %1$d</item>
+        <item quantity="many">і ще %1$d</item>
+        <item quantity="other">і ще %1$d</item>
+    </plurals>
+    <string name="delete_chat_failed">Видалено лише тут: інші пристрої не вдалося сповістити</string>
+    <string name="reaction_failed">Не вдалося надіслати реакцію</string>
+    <string name="profile_photo_remove">Видалити фото</string>
+    <string name="profile_photo_removed">Фото профілю видалено</string>
 </resources>

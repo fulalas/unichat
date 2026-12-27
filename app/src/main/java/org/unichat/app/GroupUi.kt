@@ -36,13 +36,52 @@ internal fun Activity.pickGroupMembers(
     }
 }
 
+internal fun Activity.actionsDialog(
+    actions: List<Pair<String, () -> Unit>>,
+    title: CharSequence? = null,
+    customTitle: android.view.View? = null,
+    cancellable: Boolean = false,
+    onChosen: () -> Unit = {},
+): AlertDialog.Builder = AlertDialog.Builder(this).apply {
+    if (customTitle != null) setCustomTitle(customTitle) else if (title != null) setTitle(title)
+    setItems(actions.map { it.first }.toTypedArray()) { _, which ->
+        actions[which].second()
+        onChosen()
+    }
+    if (cancellable) setNegativeButton(android.R.string.cancel, null)
+}
+
 internal fun Activity.showActions(
     actions: List<Pair<Int, () -> Unit>>, title: CharSequence? = null, customTitle: android.view.View? = null,
 ) {
+    actionsDialog(actions.map { getString(it.first) to it.second }, title, customTitle).show()
+}
+
+internal fun Activity.confirm(title: CharSequence, message: CharSequence?, buttonRes: Int, onOk: () -> Unit): AlertDialog =
     AlertDialog.Builder(this)
-        .apply { if (customTitle != null) setCustomTitle(customTitle) else setTitle(title) }
-        .setItems(actions.map { getString(it.first) }.toTypedArray()) { _, which -> actions[which].second() }
+        .setTitle(title)
+        .apply { if (message != null) setMessage(message) }
+        .setPositiveButton(buttonRes) { _, _ -> onOk() }
+        .setNegativeButton(android.R.string.cancel, null)
         .show()
+
+internal fun Activity.shareVia(fill: Intent.() -> Unit) =
+    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply(fill), getString(R.string.share)))
+
+internal fun Activity.shareText(text: String) = shareVia {
+    type = "text/plain"
+    putExtra(Intent.EXTRA_TEXT, text)
+}
+
+internal fun Activity.shareFile(file: java.io.File, fallbackMime: String, caption: String = ""): Boolean {
+    val (uri, mime) = providedFile(file, fallbackMime) ?: return false
+    shareVia {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        if (caption.isNotEmpty()) putExtra(Intent.EXTRA_TEXT, caption)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    return true
 }
 
 internal fun Activity.editDialog(titleRes: Int, input: EditText, onOk: () -> Unit) {

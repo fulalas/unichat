@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="manage_accounts">Gestionar cuentas</string>
     <string name="account_not_linked">Sin vincular</string>
     <string name="account_link">Vincular</string>
     <string name="account_paused">En pausa</string>
@@ -11,7 +10,7 @@
     <string name="account_remove_body">Esto desvincula la cuenta y borra de este dispositivo sus chats, mensajes y archivos descargados. No se puede deshacer.</string>
     <string name="account_remove_confirm">Quitar</string>
     <string name="account_removed">%1$s quitada</string>
-    <string name="no_active_account">No hay ninguna cuenta activa. Mira en Gestionar cuentas.</string>
+    <string name="no_active_account">No hay ninguna cuenta activa. Mira en Cuentas.</string>
     <string name="open_on_other_account">Abrir en otra cuenta</string>
     <string name="no_number_for_chat">Este chat no tiene número de teléfono</string>
     <string name="signal_link_title">Vincular con Signal</string>
@@ -223,7 +222,6 @@
     <string name="pin_chat">Fijar</string>
     <string name="unpin_chat">Desfijar</string>
     <string name="chat_change_not_synced">No se pudo sincronizar el cambio; puede que no se aplique en tus otros dispositivos</string>
-    <string name="delete_chat_title">¿Eliminar este chat?</string>
     <string name="delete_chats_title">¿Eliminar %1$d chats?</string>
     <string name="delete_chat_media">Eliminar también los archivos descargados</string>
     <string name="delete_chat">Eliminar chat</string>
@@ -481,4 +479,44 @@
         <item quantity="other">%1$d mensajes nuevos</item>
     </plurals>
     <string name="no_archived_chats">Todavía no hay chats archivados</string>
+    <string name="format_strikethrough">Tachado</string>
+    <string name="format_monospace">Monoespaciado</string>
+    <string name="delete_chat_with_title">¿Eliminar el chat con %1$s?</string>
+    <string name="delete_chat_tg_note">También se sale de los grupos y canales de Telegram.</string>
+    <string name="poll_close_confirm">¿Cerrar esta encuesta?</string>
+    <string name="group_reset_link_title">¿Restablecer el enlace de invitación?</string>
+    <string name="group_reset_link_body">El enlace actual dejará de funcionar.</string>
+    <string name="group_reset">Restablecer</string>
+    <string name="delete_for_me_title">¿Eliminar para mí?</string>
+    <string name="delete_for_everyone_title">¿Eliminar para todos?</string>
+    <string name="select_message">Seleccionar</string>
+    <string name="no_results_found">Sin resultados</string>
+    <string name="no_targets">No hay chats a los que enviar</string>
+    <string name="nothing_to_forward">No hay nada que reenviar</string>
+    <string name="group_load_failed">No se pudieron cargar los datos del grupo</string>
+    <string name="channel_info">Datos del canal</string>
+    <plurals name="delete_messages_for_me">
+        <item quantity="one">¿Eliminar %1$d mensaje para mí?</item>
+        <item quantity="many">¿Eliminar %1$d mensajes para mí?</item>
+        <item quantity="other">¿Eliminar %1$d mensajes para mí?</item>
+    </plurals>
+    <plurals name="delete_messages_for_everyone">
+        <item quantity="one">¿Eliminar %1$d mensaje para todos?</item>
+        <item quantity="many">¿Eliminar %1$d mensajes para todos?</item>
+        <item quantity="other">¿Eliminar %1$d mensajes para todos?</item>
+    </plurals>
+    <plurals name="unfollow_channels_title">
+        <item quantity="one">¿Dejar de seguir %1$d canal?</item>
+        <item quantity="many">¿Dejar de seguir %1$d canales?</item>
+        <item quantity="other">¿Dejar de seguir %1$d canales?</item>
+    </plurals>
+    <plurals name="members_more">
+        <item quantity="one">y %1$d más</item>
+        <item quantity="many">y %1$d más</item>
+        <item quantity="other">y %1$d más</item>
+    </plurals>
+    <string name="delete_chat_failed">Eliminado solo aquí: no se pudo avisar a los otros dispositivos</string>
+    <string name="reaction_failed">No se pudo enviar la reacción</string>
+    <string name="profile_photo_remove">Quitar foto</string>
+    <string name="profile_photo_removed">Foto de perfil eliminada</string>
 </resources>

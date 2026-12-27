@@ -55,11 +55,11 @@ class ProfileActivity : BaseActivity() {
         avatar.outlineProvider = ViewOutlineProvider.BACKGROUND
 
         if (account.supportsProfilePicture) {
-            avatar.setOnClickListener { pickPhoto.launch("image/*") }
+            avatar.setOnClickListener { choosePhotoAction() }
         }
         val editPhoto = findViewById<View>(R.id.editPhoto)
         if (account.supportsProfilePicture) {
-            editPhoto.setOnClickListener { pickPhoto.launch("image/*") }
+            editPhoto.setOnClickListener { choosePhotoAction() }
         } else {
             editPhoto.visibility = View.GONE
         }
@@ -88,8 +88,36 @@ class ProfileActivity : BaseActivity() {
 
     private val avatarPx by lazy { (200 * resources.displayMetrics.density).toInt() }
 
+    private var hasPhoto = false
+
     private fun loadAvatar() = AvatarLoader.loadBig(this, selfId, avatarPx) { bmp ->
+        hasPhoto = bmp != null
         if (bmp != null) showAvatar(bmp) else avatar.setImageResource(R.drawable.ic_person)
+    }
+
+    private fun choosePhotoAction() {
+        if (!hasPhoto) {
+            pickPhoto.launch("image/*")
+            return
+        }
+        showActions(listOf(
+            R.string.group_change_photo to { pickPhoto.launch("image/*") },
+            R.string.profile_photo_remove to { removePhoto() },
+        ))
+    }
+
+    private fun removePhoto() {
+        account.setProfilePicture("") { ok ->
+            if (isFinishing) return@setProfilePicture
+            if (!ok) {
+                Toast.makeText(this, R.string.profile_photo_failed, Toast.LENGTH_SHORT).show()
+                return@setProfilePicture
+            }
+            hasPhoto = false
+            avatar.setImageResource(R.drawable.ic_person)
+            AvatarLoader.invalidate(selfId)
+            Toast.makeText(this, R.string.profile_photo_removed, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun showAvatar(bmp: Bitmap) {
@@ -181,6 +209,7 @@ class ProfileActivity : BaseActivity() {
                     runOnUiThread {
                         if (isFinishing) return@runOnUiThread
                         if (bmp != null) showAvatar(bmp)
+                        hasPhoto = true
                         AvatarLoader.invalidate(selfId)
                         Toast.makeText(this, R.string.profile_photo_updated, Toast.LENGTH_SHORT).show()
                     }

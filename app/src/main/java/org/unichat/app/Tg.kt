@@ -431,6 +431,7 @@ private const val UNREAD_REACTION_PAGE = 100
                 }
             }
             "updateUser" -> onUser(obj.getJSONObject("user"))
+            "updateSupergroup" -> onSupergroup(obj.getJSONObject("supergroup"))
             "updateUserStatus" ->
                 applyUserStatus(idFor(obj.getLong("user_id")), obj.optJSONObject("status"))
             "updateChatAction" -> {
@@ -519,7 +520,9 @@ private const val UNREAD_REACTION_PAGE = 100
         Bridge.db.setPinned(id, pinned)
         last?.let { storeMessage(it) }
         if (chat.optInt("unread_reaction_count") > 0) fetchUnreadReactions(id)
-        val type = chat.optJSONObject("type")?.optString("@type") ?: ""
+        val chatType = chat.optJSONObject("type")
+        val type = chatType?.optString("@type") ?: ""
+        rememberChatType(id, chatType)
         if (type == "chatTypeBasicGroup" || type == "chatTypeSupergroup") {
             contactNames[id] = title
             Bridge.db.upsertContact(id, title, "", isSelf = false, isGroup = true, isSaved = false)
@@ -534,6 +537,45 @@ private const val UNREAD_REACTION_PAGE = 100
     private val contactNames = ConcurrentHashMap<String, String>()
 
     private val bots: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private val channels = ConcurrentHashMap<String, Long>()
+
+    private val notChannels: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun rememberChatType(id: String, type: JSONObject?): Boolean {
+        if (type == null) return false
+        if (type.optString("@type") == "chatTypeSupergroup" && type.optBoolean("is_channel")) {
+            channels[id] = type.optLong("supergroup_id")
+            notChannels.remove(id)
+            return true
+        }
+        notChannels.add(id)
+        return false
+    }
+
+    private val postableSupergroups = ConcurrentHashMap<Long, Boolean>()
+
+    private fun onSupergroup(group: JSONObject) {
+        val status = group.optJSONObject("status")
+        postableSupergroups[group.getLong("id")] = when (status?.optString("@type")) {
+            "chatMemberStatusCreator" -> status.optBoolean("is_member", true)
+            "chatMemberStatusAdministrator" ->
+                status.optJSONObject("rights")?.optBoolean("can_post_messages") == true
+            else -> false
+        }
+    }
+
+    fun isChannel(chatId: String): Boolean {
+        if (channels.containsKey(chatId)) return true
+        if (chatId in notChannels || !isTgId(chatId)) return false
+        return rememberChatType(chatId, chatOf(chatId)?.optJSONObject("type"))
+    }
+
+    fun canPost(chatId: String): Boolean {
+        if (!isChannel(chatId)) return true
+        val group = channels[chatId] ?: return true
+        return postableSupergroups[group] == true
+    }
 
     fun isBot(chatId: String): Boolean = chatId in bots
 
@@ -850,11 +892,6 @@ private const val UNREAD_REACTION_PAGE = 100
             JSONObject().put("@type", "stopPoll")
                 .put("chat_id", chatIdOf(chatId)).put("message_id", mid)
         ) != null
-    }
-
-    private fun isChannel(chatId: String): Boolean {
-        val type = chatOf(chatId)?.optJSONObject("type") ?: return false
-        return type.optString("@type") == "chatTypeSupergroup" && type.optBoolean("is_channel")
     }
 
     private fun chatOf(chatId: String): JSONObject? =
@@ -1270,16 +1307,13 @@ private const val UNREAD_REACTION_PAGE = 100
             spans.add(
                 Triple(
                     m.start, m.end - m.start,
-                    JSONObject().put(
-                        "@type",
-                        if (m.bold) "textEntityTypeBold" else "textEntityTypeItalic"
-                    )
+                    JSONObject().put("@type", entityType(m.style))
                 )
             )
         }
         for (h in mentionHits(plain, mentions)) {
             val uid = chatIdOf(h.id)
-            if (uid <= 0 || marks.any { half(it, h.start, h.end) }) continue
+            if (uid <= 0 || marks.any { half(it, h.start, h.end) || covers(it, h.start, h.end) }) continue
             spans.add(
                 Triple(
                     h.start, h.end - h.start,
@@ -1313,6 +1347,17 @@ private const val UNREAD_REACTION_PAGE = 100
         "messagePoll" -> "poll"
         else -> ""
     }
+
+    private fun entityType(style: Markup.Style): String = when (style) {
+        Markup.Style.BOLD -> "textEntityTypeBold"
+        Markup.Style.ITALIC -> "textEntityTypeItalic"
+        Markup.Style.STRIKE -> "textEntityTypeStrikethrough"
+        Markup.Style.CODE -> "textEntityTypeCode"
+        Markup.Style.PRE -> "textEntityTypePre"
+    }
+
+    private fun covers(m: Markup.Mark, start: Int, end: Int): Boolean =
+        m.style.literal && m.start <= start && m.end >= end
 
     private fun half(m: Markup.Mark, start: Int, end: Int): Boolean =
         (m.start < start && m.end > start && m.end < end) ||
@@ -1558,15 +1603,18 @@ private const val UNREAD_REACTION_PAGE = 100
         val marks = ArrayList<Markup.Mark>()
         for (i in 0 until entities.length()) {
             val e = entities.optJSONObject(i) ?: continue
-            val bold = when (e.optJSONObject("type")?.optString("@type")) {
-                "textEntityTypeBold" -> true
-                "textEntityTypeItalic" -> false
+            val style = when (e.optJSONObject("type")?.optString("@type")) {
+                "textEntityTypeBold" -> Markup.Style.BOLD
+                "textEntityTypeItalic" -> Markup.Style.ITALIC
+                "textEntityTypeStrikethrough" -> Markup.Style.STRIKE
+                "textEntityTypeCode" -> Markup.Style.CODE
+                "textEntityTypePre", "textEntityTypePreCode" -> Markup.Style.PRE
                 else -> null
             } ?: continue
             val start = e.optInt("offset")
             val end = start + e.optInt("length")
             if (start < 0 || end <= start || end > plain.length) continue
-            marks.add(Markup.Mark(start, end, bold))
+            marks.add(Markup.Mark(start, end, style))
         }
         return Markup.withMarkers(plain, marks)
     }
@@ -1650,17 +1698,23 @@ private const val UNREAD_REACTION_PAGE = 100
             quotedId,
         )
 
-    fun sendAudio(chatId: String, path: String, durationSeconds: Int, quotedId: String = "", waveform: ByteArray = ByteArray(0)): String =
+    fun sendAudio(
+        chatId: String, path: String, durationSeconds: Int, quotedId: String = "",
+        waveform: ByteArray = ByteArray(0), viewOnce: Boolean = false,
+    ): String =
         sendMessage(
             chatId,
-            JSONObject().put("@type", "inputMessageVoiceNote")
-                .put(
-                    "voice_note",
-                    JSONObject().put("@type", "inputVoiceNote")
-                        .put("voice_note", inputLocalFile(path))
-                        .put("duration", durationSeconds)
-                        .put("waveform", Waveform.toTelegram(waveform))
-                ),
+            selfDestruct(
+                JSONObject().put("@type", "inputMessageVoiceNote")
+                    .put(
+                        "voice_note",
+                        JSONObject().put("@type", "inputVoiceNote")
+                            .put("voice_note", inputLocalFile(path))
+                            .put("duration", durationSeconds)
+                            .put("waveform", Waveform.toTelegram(waveform))
+                    ),
+                chatId, viewOnce,
+            ),
             quotedId,
         )
 
@@ -2392,6 +2446,7 @@ private const val UNREAD_REACTION_PAGE = 100
         request(JSONObject().put("@type", "setBio").put("bio", text)) != null
 
     fun setProfilePicture(jpegPath: String): Boolean {
+        if (jpegPath.isEmpty()) return removeProfilePicture()
         val ok = request(
         JSONObject().put("@type", "setProfilePhoto")
             .put(
@@ -2403,10 +2458,26 @@ private const val UNREAD_REACTION_PAGE = 100
         return ok
     }
 
+    private fun removeProfilePicture(): Boolean {
+        val self = selfId()
+        val photos = request(
+            JSONObject().put("@type", "getUserProfilePhotos").put("user_id", chatIdOf(self))
+                .put("offset", 0).put("limit", 100)
+        )?.optJSONArray("photos") ?: return false
+        var ok = true
+        for (i in 0 until photos.length()) {
+            val id = photos.optJSONObject(i)?.optLong("id") ?: continue
+            if (request(JSONObject().put("@type", "deleteProfilePhoto").put("profile_photo_id", id)) == null) ok = false
+        }
+        avatarPaths.remove(self)
+        return ok
+    }
+
     private val PRIVACY_KEYS = mapOf(
         "last" to "userPrivacySettingShowStatus",
         "profile" to "userPrivacySettingShowProfilePhoto",
         "status" to "userPrivacySettingShowBio",
+        "findphone" to "userPrivacySettingAllowFindingByPhoneNumber",
     )
 
     fun fetchPrivacySettings(): Map<String, String>? {

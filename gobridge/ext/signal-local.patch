@@ -246,10 +246,10 @@ index d0ea3f3..dbb4252 100644
  		return nil, err
 diff --git a/pkg/signalmeow/profileupload.go b/pkg/signalmeow/profileupload.go
 new file mode 100644
-index 0000000..0bee272
+index 0000000..fe5dc45
 --- /dev/null
 +++ b/pkg/signalmeow/profileupload.go
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,262 @@
 +package signalmeow
 +
 +// Writing our own Signal profile.
@@ -261,12 +261,14 @@ index 0000000..0bee272
 +// so Signal fixes it per field to stop the length leaking the value.
 +
 +import (
++	"bytes"
 +	"context"
 +	"crypto/rand"
 +	"encoding/base64"
 +	"encoding/json"
 +	"fmt"
 +	"io"
++	"mime/multipart"
 +	"net/http"
 +
 +	"github.com/google/uuid"
@@ -372,40 +374,110 @@ index 0000000..0bee272
 +	if err != nil {
 +		return err
 +	}
++	// sameAvatar keeps whatever avatar is already published: this call only
++	// changes the text fields, and omitting it would clear the picture.
++	_, err = cli.putProfile(ctx, key, name, about, false, true)
++	return err
++}
 +
++type profileAvatarUploadAttributes struct {
++	Key        string `json:"key"`
++	Credential string `json:"credential"`
++	Acl        string `json:"acl"`
++	Algorithm  string `json:"algorithm"`
++	Date       string `json:"date"`
++	Policy     string `json:"policy"`
++	Signature  string `json:"signature"`
++}
++
++func (cli *Client) SetProfileAvatar(ctx context.Context, name, about string, discoverable bool, avatar []byte) error {
++	key, err := cli.ensureProfileKey(ctx, discoverable)
++	if err != nil {
++		return err
++	}
++	raw, err := cli.putProfile(ctx, key, name, about, len(avatar) > 0, false)
++	if err != nil || len(avatar) == 0 {
++		return err
++	}
++	var form profileAvatarUploadAttributes
++	if err := json.Unmarshal(raw, &form); err != nil {
++		return fmt.Errorf("failed to parse avatar upload form: %w", err)
++	}
++	if form.Key == "" {
++		return fmt.Errorf("profile update returned no avatar upload form")
++	}
++	nonce := make([]byte, NONCE_LENGTH)
++	if _, err := rand.Read(nonce); err != nil {
++		return err
++	}
++	sealed, err := AesgcmEncrypt(key[:], nonce, avatar)
++	if err != nil {
++		return fmt.Errorf("failed to encrypt avatar: %w", err)
++	}
++	requestBody := &bytes.Buffer{}
++	w := multipart.NewWriter(requestBody)
++	w.WriteField("acl", form.Acl)
++	w.WriteField("key", form.Key)
++	w.WriteField("policy", form.Policy)
++	w.WriteField("Content-Type", "application/octet-stream")
++	w.WriteField("x-amz-algorithm", form.Algorithm)
++	w.WriteField("x-amz-credential", form.Credential)
++	w.WriteField("x-amz-date", form.Date)
++	w.WriteField("x-amz-signature", form.Signature)
++	fw, err := w.CreateFormFile("file", "file")
++	if err != nil {
++		return err
++	}
++	fw.Write(append(nonce, sealed...))
++	w.Close()
++	resp, err := web.SendHTTPRequest(ctx, web.CDN1Hostname, http.MethodPost, "", &web.HTTPReqOpt{
++		Body:        requestBody.Bytes(),
++		ContentType: web.ContentType(w.FormDataContentType()),
++	})
++	if err != nil {
++		return err
++	}
++	web.CloseBody(resp)
++	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
++		return fmt.Errorf("avatar upload returned %d", resp.StatusCode)
++	}
++	return nil
++}
++
++func (cli *Client) putProfile(
++	ctx context.Context, key libsignalgo.ProfileKey, name, about string, avatar, sameAvatar bool,
++) ([]byte, error) {
 +	namePadding := profileNameShortPadding
 +	if len(name) > profileNameShortPadding {
 +		namePadding = profileNameLongPadding
 +	}
 +	encryptedName, err := encryptString(key, name, namePadding)
 +	if err != nil {
-+		return fmt.Errorf("failed to encrypt name: %w", err)
++		return nil, fmt.Errorf("failed to encrypt name: %w", err)
 +	}
 +	encryptedAbout, err := encryptString(key, about, profileAboutPadding)
 +	if err != nil {
-+		return fmt.Errorf("failed to encrypt about: %w", err)
++		return nil, fmt.Errorf("failed to encrypt about: %w", err)
 +	}
 +	version, err := key.GetProfileKeyVersion(cli.Store.ACI)
 +	if err != nil {
-+		return fmt.Errorf("failed to derive profile key version: %w", err)
++		return nil, fmt.Errorf("failed to derive profile key version: %w", err)
 +	}
 +	commitment, err := key.GetCommitment(cli.Store.ACI)
 +	if err != nil {
-+		return fmt.Errorf("failed to derive profile key commitment: %w", err)
++		return nil, fmt.Errorf("failed to derive profile key commitment: %w", err)
 +	}
 +
-+	// sameAvatar keeps whatever avatar is already published: this call only
-+	// changes the text fields, and omitting it would clear the picture.
 +	body, err := json.Marshal(profileUploadRequest{
 +		Version:    string(version[:]),
 +		Name:       base64.StdEncoding.EncodeToString(encryptedName),
 +		About:      base64.StdEncoding.EncodeToString(encryptedAbout),
-+		Avatar:     false,
-+		SameAvatar: true,
++		Avatar:     avatar,
++		SameAvatar: sameAvatar,
 +		Commitment: base64.StdEncoding.EncodeToString(commitment[:]),
 +	})
 +	if err != nil {
-+		return err
++		return nil, err
 +	}
 +
 +	username, password := cli.Store.BasicAuthCreds()
@@ -416,14 +488,14 @@ index 0000000..0bee272
 +		ContentType: web.ContentTypeJSON,
 +	})
 +	if err != nil {
-+		return err
++		return nil, err
 +	}
 +	defer resp.Body.Close()
 +	raw, _ := io.ReadAll(resp.Body)
 +	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-+		return fmt.Errorf("profile update returned %d: %s", resp.StatusCode, string(raw))
++		return nil, fmt.Errorf("profile update returned %d: %s", resp.StatusCode, string(raw))
 +	}
-+	return nil
++	return raw, nil
 +}
 +
 +// SetDiscoverableByPhoneNumber controls whether contact discovery can find this

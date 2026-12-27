@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="manage_accounts">Gestisci account</string>
     <string name="account_not_linked">Non collegato</string>
     <string name="account_link">Collega</string>
     <string name="account_paused">In pausa</string>
@@ -11,7 +10,7 @@
     <string name="account_remove_body">Questo scollega l\'account ed elimina da questo dispositivo le sue chat, i messaggi e i file scaricati. Non si può annullare.</string>
     <string name="account_remove_confirm">Rimuovi</string>
     <string name="account_removed">%1$s rimosso</string>
-    <string name="no_active_account">Nessun account attivo. Guarda in Gestisci account.</string>
+    <string name="no_active_account">Nessun account attivo. Guarda in Account.</string>
     <string name="open_on_other_account">Apri con un altro account</string>
     <string name="no_number_for_chat">Questa chat non ha un numero di telefono</string>
     <string name="signal_link_title">Collega a Signal</string>
@@ -223,7 +222,6 @@
     <string name="pin_chat">Fissa</string>
     <string name="unpin_chat">Sblocca</string>
     <string name="chat_change_not_synced">Impossibile sincronizzare la modifica: potrebbe non valere sugli altri dispositivi</string>
-    <string name="delete_chat_title">Eliminare questa chat?</string>
     <string name="delete_chats_title">Eliminare %1$d chat?</string>
     <string name="delete_chat_media">Elimina anche i media scaricati</string>
     <string name="delete_chat">Elimina chat</string>
@@ -481,4 +479,44 @@
         <item quantity="other">%1$d nuovi messaggi</item>
     </plurals>
     <string name="no_archived_chats">Ancora nessuna chat archiviata</string>
+    <string name="format_strikethrough">Barrato</string>
+    <string name="format_monospace">Monospazio</string>
+    <string name="delete_chat_with_title">Eliminare la chat con %1$s?</string>
+    <string name="delete_chat_tg_note">Si esce anche dai gruppi e canali Telegram.</string>
+    <string name="poll_close_confirm">Chiudere questo sondaggio?</string>
+    <string name="group_reset_link_title">Reimpostare il link d\'invito?</string>
+    <string name="group_reset_link_body">Il link attuale smetterà di funzionare.</string>
+    <string name="group_reset">Reimposta</string>
+    <string name="delete_for_me_title">Eliminare per me?</string>
+    <string name="delete_for_everyone_title">Eliminare per tutti?</string>
+    <string name="select_message">Seleziona</string>
+    <string name="no_results_found">Nessun risultato</string>
+    <string name="no_targets">Nessuna chat a cui inviare</string>
+    <string name="nothing_to_forward">Niente da inoltrare</string>
+    <string name="group_load_failed">Impossibile caricare le info del gruppo</string>
+    <string name="channel_info">Info canale</string>
+    <plurals name="delete_messages_for_me">
+        <item quantity="one">Eliminare %1$d messaggio per me?</item>
+        <item quantity="many">Eliminare %1$d messaggi per me?</item>
+        <item quantity="other">Eliminare %1$d messaggi per me?</item>
+    </plurals>
+    <plurals name="delete_messages_for_everyone">
+        <item quantity="one">Eliminare %1$d messaggio per tutti?</item>
+        <item quantity="many">Eliminare %1$d messaggi per tutti?</item>
+        <item quantity="other">Eliminare %1$d messaggi per tutti?</item>
+    </plurals>
+    <plurals name="unfollow_channels_title">
+        <item quantity="one">Non seguire più %1$d canale?</item>
+        <item quantity="many">Non seguire più %1$d canali?</item>
+        <item quantity="other">Non seguire più %1$d canali?</item>
+    </plurals>
+    <plurals name="members_more">
+        <item quantity="one">e altri %1$d</item>
+        <item quantity="many">e altri %1$d</item>
+        <item quantity="other">e altri %1$d</item>
+    </plurals>
+    <string name="delete_chat_failed">Eliminata solo qui: non è stato possibile avvisare gli altri dispositivi</string>
+    <string name="reaction_failed">Impossibile inviare la reazione</string>
+    <string name="profile_photo_remove">Rimuovi foto</string>
+    <string name="profile_photo_removed">Foto del profilo rimossa</string>
 </resources>

@@ -12,6 +12,7 @@ class PrivacyActivity : BaseActivity() {
     private lateinit var valueLastSeen: TextView
     private lateinit var valueProfile: TextView
     private lateinit var valueAbout: TextView
+    private lateinit var valueFindPhone: TextView
     private lateinit var switchReadReceipts: SwitchCompat
 
     private val settings = HashMap<String, String>()
@@ -38,6 +39,7 @@ class PrivacyActivity : BaseActivity() {
         valueLastSeen = findViewById(R.id.valueLastSeen)
         valueProfile = findViewById(R.id.valueProfile)
         valueAbout = findViewById(R.id.valueAbout)
+        valueFindPhone = findViewById(R.id.valueFindPhone)
         switchReadReceipts = findViewById(R.id.switchReadReceipts)
 
         val rowLastSeen = findViewById<View>(R.id.rowLastSeen)
@@ -48,6 +50,11 @@ class PrivacyActivity : BaseActivity() {
         rowLastSeen.setOnClickListener { chooseLastSeenAndOnline() }
         rowAbout.visibility = if ("status" in keys) View.VISIBLE else View.GONE
         rowAbout.setOnClickListener { chooseThreeWay(R.string.privacy_about, "status") }
+        val rowFindPhone = findViewById<View>(R.id.rowFindPhone)
+        rowFindPhone.visibility = if ("findphone" in keys) View.VISIBLE else View.GONE
+        rowFindPhone.setOnClickListener {
+            if (loaded) choose(R.string.privacy_sg_discoverable, "findphone", listOf("all", "contacts"))
+        }
 
         when {
             "profile" in keys -> rowProfile.setOnClickListener {
@@ -95,6 +102,7 @@ class PrivacyActivity : BaseActivity() {
         valueLastSeen.text = label(settings["last"])
         valueProfile.text = label(settings[if ("discoverable" in keys) "discoverable" else "profile"])
         valueAbout.text = label(settings["status"])
+        valueFindPhone.text = label(settings["findphone"])
         switchReadReceipts.isChecked = settings["readreceipts"] == "all"
         rendering = false
     }

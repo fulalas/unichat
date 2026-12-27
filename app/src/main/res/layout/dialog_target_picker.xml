@@ -24,4 +24,14 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:divider="@null" />
+
+    <TextView
+        android:id="@+id/pickerEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:padding="16dp"
+        android:text="@string/no_results_found"
+        android:textColor="@color/text_secondary"
+        android:visibility="gone" />
 </LinearLayout>

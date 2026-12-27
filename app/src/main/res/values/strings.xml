@@ -4,7 +4,6 @@
     <string name="whatsapp" translatable="false">WhatsApp</string>
     <string name="telegram" translatable="false">Telegram</string>
     <string name="signal" translatable="false">Signal</string>
-    <string name="manage_accounts">Manage accounts</string>
     <string name="account_not_linked">Not linked</string>
     <string name="account_link">Link</string>
     <string name="account_paused">Paused</string>
@@ -15,7 +14,7 @@
     <string name="account_remove_body">This unlinks the account and deletes its chats, messages and downloaded files from this device. It cannot be undone.</string>
     <string name="account_remove_confirm">Remove</string>
     <string name="account_removed">%1$s removed</string>
-    <string name="no_active_account">No active account. Check Manage accounts.</string>
+    <string name="no_active_account">No active account. Check Accounts.</string>
     <string name="open_on_other_account">Open on another account</string>
     <string name="no_number_for_chat">No phone number for this chat</string>
     <string name="signal_link_title">Link to Signal</string>
@@ -231,7 +230,6 @@
     <string name="pin_chat">Pin</string>
     <string name="unpin_chat">Unpin</string>
     <string name="chat_change_not_synced">Change couldn\'t be synced — it may not apply on your other devices</string>
-    <string name="delete_chat_title">Delete this chat?</string>
     <string name="delete_chats_title">Delete %1$d chats?</string>
     <string name="delete_chat_media">Also delete downloaded media</string>
     <string name="delete_chat">Delete chat</string>
@@ -489,4 +487,39 @@
         <item quantity="other">%1$d new messages</item>
     </plurals>
     <string name="no_archived_chats">No archived chats yet</string>
+    <string name="format_strikethrough">Strikethrough</string>
+    <string name="format_monospace">Monospace</string>
+    <string name="delete_chat_with_title">Delete the chat with %1$s?</string>
+    <string name="delete_chat_tg_note">Telegram groups and channels are left too.</string>
+    <string name="poll_close_confirm">End this poll?</string>
+    <string name="group_reset_link_title">Reset the invite link?</string>
+    <string name="group_reset_link_body">The current link will stop working.</string>
+    <string name="group_reset">Reset</string>
+    <string name="delete_for_me_title">Delete for me?</string>
+    <string name="delete_for_everyone_title">Delete for everyone?</string>
+    <string name="select_message">Select</string>
+    <string name="no_results_found">No results</string>
+    <string name="no_targets">No chats to send to</string>
+    <string name="nothing_to_forward">Nothing to forward</string>
+    <string name="group_load_failed">Couldn\'t load group info</string>
+    <string name="channel_info">Channel info</string>
+    <plurals name="delete_messages_for_me">
+        <item quantity="one">Delete %1$d message for me?</item>
+        <item quantity="other">Delete %1$d messages for me?</item>
+    </plurals>
+    <plurals name="delete_messages_for_everyone">
+        <item quantity="one">Delete %1$d message for everyone?</item>
+        <item quantity="other">Delete %1$d messages for everyone?</item>
+    </plurals>
+    <plurals name="unfollow_channels_title">
+        <item quantity="one">Unfollow %1$d channel?</item>
+        <item quantity="other">Unfollow %1$d channels?</item>
+    </plurals>
+    <plurals name="members_more">
+        <item quantity="one">and %1$d more</item>
+        <item quantity="other">and %1$d more</item>
+    </plurals>
+    <string name="reaction_failed">Couldn\'t send reaction</string>
+    <string name="profile_photo_remove">Remove photo</string>
+    <string name="profile_photo_removed">Profile picture removed</string>
 </resources>

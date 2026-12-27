@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="manage_accounts">Accounts beheren</string>
     <string name="account_not_linked">Niet gekoppeld</string>
     <string name="account_link">Koppelen</string>
     <string name="account_paused">Gepauzeerd</string>
@@ -11,7 +10,7 @@
     <string name="account_remove_body">Dit ontkoppelt het account en wist de chats, berichten en gedownloade bestanden van dit apparaat. Je kunt het niet terugdraaien.</string>
     <string name="account_remove_confirm">Verwijderen</string>
     <string name="account_removed">%1$s verwijderd</string>
-    <string name="no_active_account">Geen actief account. Kijk bij Accounts beheren.</string>
+    <string name="no_active_account">Geen actief account. Kijk bij Accounts.</string>
     <string name="open_on_other_account">Openen met een ander account</string>
     <string name="no_number_for_chat">Deze chat heeft geen telefoonnummer</string>
     <string name="signal_link_title">Koppelen aan Signal</string>
@@ -223,7 +222,6 @@
     <string name="pin_chat">Vastzetten</string>
     <string name="unpin_chat">Losmaken</string>
     <string name="chat_change_not_synced">Wijziging kon niet worden gesynchroniseerd — mogelijk geldt die niet op je andere apparaten</string>
-    <string name="delete_chat_title">Deze chat verwijderen?</string>
     <string name="delete_chats_title">%1$d chats verwijderen?</string>
     <string name="delete_chat_media">Ook gedownloade media verwijderen</string>
     <string name="delete_chat">Chat verwijderen</string>
@@ -480,4 +478,40 @@
         <item quantity="other">%1$d nieuwe berichten</item>
     </plurals>
     <string name="no_archived_chats">Nog geen gearchiveerde chats</string>
+    <string name="format_strikethrough">Doorgehaald</string>
+    <string name="format_monospace">Monospace</string>
+    <string name="delete_chat_with_title">Chat met %1$s verwijderen?</string>
+    <string name="delete_chat_tg_note">Telegram-groepen en -kanalen worden ook verlaten.</string>
+    <string name="poll_close_confirm">Deze peiling beëindigen?</string>
+    <string name="group_reset_link_title">Uitnodigingslink resetten?</string>
+    <string name="group_reset_link_body">De huidige link werkt dan niet meer.</string>
+    <string name="group_reset">Resetten</string>
+    <string name="delete_for_me_title">Voor mij verwijderen?</string>
+    <string name="delete_for_everyone_title">Voor iedereen verwijderen?</string>
+    <string name="select_message">Selecteren</string>
+    <string name="no_results_found">Geen resultaten</string>
+    <string name="no_targets">Geen chats om naar te sturen</string>
+    <string name="nothing_to_forward">Niets om door te sturen</string>
+    <string name="group_load_failed">Groepsgegevens konden niet worden geladen</string>
+    <string name="channel_info">Kanaalgegevens</string>
+    <plurals name="delete_messages_for_me">
+        <item quantity="one">%1$d bericht voor mij verwijderen?</item>
+        <item quantity="other">%1$d berichten voor mij verwijderen?</item>
+    </plurals>
+    <plurals name="delete_messages_for_everyone">
+        <item quantity="one">%1$d bericht voor iedereen verwijderen?</item>
+        <item quantity="other">%1$d berichten voor iedereen verwijderen?</item>
+    </plurals>
+    <plurals name="unfollow_channels_title">
+        <item quantity="one">%1$d kanaal ontvolgen?</item>
+        <item quantity="other">%1$d kanalen ontvolgen?</item>
+    </plurals>
+    <plurals name="members_more">
+        <item quantity="one">en nog %1$d</item>
+        <item quantity="other">en nog %1$d</item>
+    </plurals>
+    <string name="delete_chat_failed">Alleen hier verwijderd – de andere apparaten konden niet worden ingelicht</string>
+    <string name="reaction_failed">Kan reactie niet verzenden</string>
+    <string name="profile_photo_remove">Foto verwijderen</string>
+    <string name="profile_photo_removed">Profielfoto verwijderd</string>
 </resources>

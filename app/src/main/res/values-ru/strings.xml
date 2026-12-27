@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="manage_accounts">Управление аккаунтами</string>
     <string name="account_not_linked">Не подключён</string>
     <string name="account_link">Подключить</string>
     <string name="account_paused">На паузе</string>
@@ -11,7 +10,7 @@
     <string name="account_remove_body">Аккаунт будет отключён, а его чаты, сообщения и скачанные файлы удалены с этого устройства. Отменить нельзя.</string>
     <string name="account_remove_confirm">Удалить</string>
     <string name="account_removed">%1$s удалён</string>
-    <string name="no_active_account">Нет активных аккаунтов. Загляните в «Управление аккаунтами».</string>
+    <string name="no_active_account">Нет активных аккаунтов. Загляните в «Аккаунты».</string>
     <string name="open_on_other_account">Открыть в другом аккаунте</string>
     <string name="no_number_for_chat">У этого чата нет номера телефона</string>
     <string name="signal_link_title">Подключить Signal</string>
@@ -223,7 +222,6 @@
     <string name="pin_chat">Закрепить</string>
     <string name="unpin_chat">Открепить</string>
     <string name="chat_change_not_synced">Изменение не синхронизировано — на других устройствах оно может не действовать</string>
-    <string name="delete_chat_title">Удалить этот чат?</string>
     <string name="delete_chats_title">Удалить %1$d чатов?</string>
     <string name="delete_chat_media">Удалить и скачанные файлы</string>
     <string name="delete_chat">Удалить чат</string>
@@ -500,4 +498,48 @@
         <item quantity="other">%1$d нового сообщения</item>
     </plurals>
     <string name="no_archived_chats">Пока нет архивных чатов</string>
+    <string name="format_strikethrough">Зачёркнутый</string>
+    <string name="format_monospace">Моноширинный</string>
+    <string name="delete_chat_with_title">Удалить чат с %1$s?</string>
+    <string name="delete_chat_tg_note">Из групп и каналов Telegram вы тоже выйдете.</string>
+    <string name="poll_close_confirm">Завершить этот опрос?</string>
+    <string name="group_reset_link_title">Сбросить ссылку-приглашение?</string>
+    <string name="group_reset_link_body">Текущая ссылка перестанет работать.</string>
+    <string name="group_reset">Сбросить</string>
+    <string name="delete_for_me_title">Удалить у меня?</string>
+    <string name="delete_for_everyone_title">Удалить у всех?</string>
+    <string name="select_message">Выбрать</string>
+    <string name="no_results_found">Ничего не найдено</string>
+    <string name="no_targets">Некуда отправить</string>
+    <string name="nothing_to_forward">Нечего пересылать</string>
+    <string name="group_load_failed">Не удалось загрузить данные группы</string>
+    <string name="channel_info">О канале</string>
+    <plurals name="delete_messages_for_me">
+        <item quantity="one">Удалить %1$d сообщение у меня?</item>
+        <item quantity="few">Удалить %1$d сообщения у меня?</item>
+        <item quantity="many">Удалить %1$d сообщений у меня?</item>
+        <item quantity="other">Удалить %1$d сообщения у меня?</item>
+    </plurals>
+    <plurals name="delete_messages_for_everyone">
+        <item quantity="one">Удалить %1$d сообщение у всех?</item>
+        <item quantity="few">Удалить %1$d сообщения у всех?</item>
+        <item quantity="many">Удалить %1$d сообщений у всех?</item>
+        <item quantity="other">Удалить %1$d сообщения у всех?</item>
+    </plurals>
+    <plurals name="unfollow_channels_title">
+        <item quantity="one">Отписаться от %1$d канала?</item>
+        <item quantity="few">Отписаться от %1$d каналов?</item>
+        <item quantity="many">Отписаться от %1$d каналов?</item>
+        <item quantity="other">Отписаться от %1$d канала?</item>
+    </plurals>
+    <plurals name="members_more">
+        <item quantity="one">и ещё %1$d</item>
+        <item quantity="few">и ещё %1$d</item>
+        <item quantity="many">и ещё %1$d</item>
+        <item quantity="other">и ещё %1$d</item>
+    </plurals>
+    <string name="delete_chat_failed">Удалено только здесь: другие устройства не удалось уведомить</string>
+    <string name="reaction_failed">Не удалось отправить реакцию</string>
+    <string name="profile_photo_remove">Удалить фото</string>
+    <string name="profile_photo_removed">Фото профиля удалено</string>
 </resources>

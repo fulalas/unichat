@@ -32,7 +32,7 @@ fun Activity.targetChoices(): Pair<List<String>, List<String>> {
     }
     val selfIds = selves.toHashSet()
     for (chat in chats) {
-        if (chat.id in selfIds) continue
+        if (chat.id in selfIds || !Bridge.canPost(chat.id)) continue
         ids.add(chat.id)
         labels.add(chat.displayLabelWithProto(this))
     }
@@ -54,6 +54,7 @@ fun Activity.showTargetPicker(
 
     val adapter = TargetAdapter(this, labels, ids)
     list.adapter = adapter
+    list.emptyView = view.findViewById(R.id.pickerEmpty)
 
     val dialog = AlertDialog.Builder(this)
         .setTitle(titleRes)

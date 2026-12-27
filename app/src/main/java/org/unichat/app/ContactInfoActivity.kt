@@ -20,6 +20,7 @@ class ContactInfoActivity : BaseActivity(), Bridge.UiListener {
 
     private val io = Io.executor
     private val isGroup get() = isGroupId(chatId)
+    private val isNewsletter get() = isNewsletterId(chatId)
 
     private val pickGroupPhoto = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.GetContent()
@@ -30,11 +31,15 @@ class ContactInfoActivity : BaseActivity(), Bridge.UiListener {
         chatId = intent.getStringExtra("chatId") ?: run { finish(); return }
         applyProtocolTheme(Accounts.ofChat(chatId))
         setContentView(R.layout.activity_contact_info)
+        if (!Bridge.init(this)) { finish(); return }
         supportActionBar?.apply {
-            setTitle(if (isGroup) R.string.group_info else R.string.contact_info)
+            setTitle(when {
+                Bridge.isChannel(chatId) -> R.string.channel_info
+                isGroup -> R.string.group_info
+                else -> R.string.contact_info
+            })
             setDisplayHomeAsUpEnabled(true)
         }
-        if (!Bridge.init(this)) { finish(); return }
 
         avatar = findViewById(R.id.avatar)
         nameView = findViewById(R.id.infoName)
@@ -55,7 +60,55 @@ class ContactInfoActivity : BaseActivity(), Bridge.UiListener {
 
     private fun loadMembers() {
         if (!isGroup) return
-        runGroupOp({ Bridge.groupDetails(chatId) }) { details -> details?.let { showGroup(it) } }
+        runGroupOp({ Bridge.groupDetails(chatId) }) { details ->
+            if (details != null) showGroup(details)
+            else Toast.makeText(this, R.string.group_load_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun addAction(parent: android.view.ViewGroup, res: Int, run: () -> Unit) {
+        val row = layoutInflater.inflate(R.layout.item_member, parent, false)
+        row.findViewById<ImageView>(R.id.memberAvatar).visibility = View.GONE
+        row.findViewById<TextView>(R.id.memberName).apply {
+            setText(res)
+            setTextColor(themeColor(R.attr.chatAccent))
+        }
+        row.setOnClickListener { run() }
+        parent.addView(row)
+    }
+
+    private fun loadChatState() {
+        val ids = listOf(chatId)
+        if (isGroup || isNewsletter) {
+            val leave = if (Bridge.canLeave(chatId)) listOf(leaveLabel(ids) to {
+                leaveChatDialog(this, ids) { deleted -> if (deleted) backToChatList() }
+                Unit
+            }) else emptyList()
+            showChatActions(leave)
+            return
+        }
+        io.execute {
+            val actions = chatActions(chatId, chatLabel(chatId, Bridge.db.displayName(chatId))) { backToChatList() }
+            runOnUiThread { if (!isFinishing && !isDestroyed) showChatActions(actions) }
+        }
+    }
+
+    private fun backToChatList() {
+        startActivity(
+            android.content.Intent(this, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
+        finish()
+    }
+
+    private fun showChatActions(actions: List<Pair<Int, () -> Unit>>) {
+        val box = findViewById<android.view.ViewGroup>(R.id.chatActions)
+        box.removeAllViews()
+        for ((label, run) in actions) addAction(box, label, run)
+    }
+
+    override fun onChatsChanged() {
+        if (!isFinishing && !isDestroyed) loadChatState()
     }
 
     private fun showGroup(details: GroupDetails) {
@@ -64,16 +117,7 @@ class ContactInfoActivity : BaseActivity(), Bridge.UiListener {
         val actions = findViewById<android.view.ViewGroup>(R.id.groupActions)
         actions.removeAllViews()
         val canEdit = details.selfAdmin || !details.locked
-        fun action(res: Int, run: () -> Unit) {
-            val row = layoutInflater.inflate(R.layout.item_member, actions, false)
-            row.findViewById<ImageView>(R.id.memberAvatar).visibility = View.GONE
-            row.findViewById<TextView>(R.id.memberName).apply {
-                setText(res)
-                setTextColor(themeColor(R.attr.chatAccent))
-            }
-            row.setOnClickListener { run() }
-            actions.addView(row)
-        }
+        fun action(res: Int, run: () -> Unit) = addAction(actions, res, run)
         if (details.selfAdmin) action(R.string.group_add_members) { addMembers(details) }
         if (details.selfAdmin) action(R.string.group_invite_link) { showInviteLink(false) }
         if (canEdit) {
@@ -119,6 +163,17 @@ class ContactInfoActivity : BaseActivity(), Bridge.UiListener {
                 if (isSelf) return@setOnClickListener
                 if (selfAdmin && !member.owner) showMemberActions(member) else openMemberChat(member)
             }
+            list.addView(row)
+        }
+        val more = members.size - MEMBER_ROWS
+        if (more > 0) {
+            val row = layoutInflater.inflate(R.layout.item_member, list, false)
+            row.findViewById<ImageView>(R.id.memberAvatar).visibility = View.INVISIBLE
+            row.findViewById<TextView>(R.id.memberName).apply {
+                text = resources.getQuantityString(R.plurals.members_more, more, more)
+                setTextColor(getColor(R.color.text_secondary))
+            }
+            row.background = null
             list.addView(row)
         }
     }
@@ -181,17 +236,8 @@ class ContactInfoActivity : BaseActivity(), Bridge.UiListener {
     private fun showLinkActions(link: String, optional: Boolean) {
         val actions = arrayListOf<Pair<Int, () -> Unit>>(
             R.string.copy to { copyToClipboard("link", link, R.string.copied) },
-            R.string.share to {
-                startActivity(
-                    android.content.Intent.createChooser(
-                        android.content.Intent(android.content.Intent.ACTION_SEND)
-                            .setType("text/plain")
-                            .putExtra(android.content.Intent.EXTRA_TEXT, link),
-                        getString(R.string.share),
-                    )
-                )
-            },
-            R.string.group_reset_link to { showInviteLink(true) },
+            R.string.share to { shareText(link) },
+            R.string.group_reset_link to { confirmResetLink() },
         )
         if (optional) actions.add(R.string.group_link_turn_off to {
             groupOp { Bridge.disableInviteLink(chatId) }
@@ -205,6 +251,12 @@ class ContactInfoActivity : BaseActivity(), Bridge.UiListener {
             setPadding(pad, pad, pad, pad / 2)
         }
         showActions(actions, customTitle = title)
+    }
+
+    private fun confirmResetLink() {
+        confirm(
+            getString(R.string.group_reset_link_title), getString(R.string.group_reset_link_body), R.string.group_reset,
+        ) { showInviteLink(true) }
     }
 
     private fun showGroupSettings(details: GroupDetails) {
@@ -265,8 +317,9 @@ class ContactInfoActivity : BaseActivity(), Bridge.UiListener {
     override fun onStart() {
         super.onStart()
         Bridge.addListener(this)
-        if (!isGroup) Bridge.subscribePresence(chatId)
+        if (!isGroup && !isNewsletter) Bridge.subscribePresence(chatId)
         updateStatus()
+        loadChatState()
     }
 
     override fun onStop() {
@@ -315,8 +368,9 @@ class ContactInfoActivity : BaseActivity(), Bridge.UiListener {
     }
 
     private fun updateStatus() {
-        val online = !isGroup && Bridge.isOnline(chatId)
-        val status = if (isGroup) null else Bridge.presenceLine(this, chatId)
+        val noPresence = isGroup || isNewsletter
+        val online = !noPresence && Bridge.isOnline(chatId)
+        val status = if (noPresence) null else Bridge.presenceLine(this, chatId)
         statusView.text = status
         statusView.setTextColor(
             if (online) themeColor(R.attr.chatAccent) else getColor(R.color.text_secondary)

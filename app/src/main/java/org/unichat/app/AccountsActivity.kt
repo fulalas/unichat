@@ -19,7 +19,7 @@ class AccountsActivity : BaseActivity(), Bridge.UiListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_accounts)
-        title = getString(R.string.manage_accounts)
+        title = getString(R.string.accounts)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         list = findViewById(R.id.accountList)
         Bridge.addListener(this)

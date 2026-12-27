@@ -37,6 +37,8 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         private const val MENTION_ROWS = 5
         private const val MENU_BOLD = 1001
         private const val MENU_ITALIC = 1002
+        private const val MENU_STRIKE = 1003
+        private const val MENU_MONO = 1004
         private const val M_FORWARD = 1
         private const val M_COPY = 2
         private const val M_DELETE = 3
@@ -513,7 +515,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     private fun showFailedActions(msg: MessageRow) = showActionDialog(
         listOf(
             getString(R.string.resend) to { retrySend(msg) },
-            getString(R.string.delete) to { confirmDelete(listOf(msg)) },
+            getString(R.string.delete) to { confirmDelete(listOf(msg), everyone = false) },
         ),
         cancellable = true,
     )
@@ -1421,33 +1423,18 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     }
 
     private fun showChatMenu(anchor: android.view.View) {
+        val extras = ArrayList<Pair<Int, () -> Unit>>()
+        if (Bridge.canSyncAllHistory(Accounts.ofChat(chatId).proto)) extras += R.string.sync_all to {
+            if (!Bridge.syncAllHistory(chatId)) Toast.makeText(this, R.string.history_busy, Toast.LENGTH_SHORT).show()
+        }
+        extras += R.string.export_chat to { startChatExport() }
+        val actions = chatActions(chatId, chatLabel(chatId, chatDisplayName), extras, { it.tracked() }) {
+            input.text.clear()
+            finish()
+        }
         val popup = android.widget.PopupMenu(this, anchor)
-        val muted = Bridge.db.isMuted(chatId)
-        val archived = Bridge.db.isArchived(chatId)
-        popup.menu.add(0, 4, 0, if (muted) R.string.unmute_chat else R.string.mute_chat)
-        popup.menu.add(0, 5, 0, if (archived) R.string.unarchive_chat else R.string.archive_chat)
-        if (Accounts.ofChat(chatId).historySync) popup.menu.add(0, 1, 0, R.string.sync_all)
-        popup.menu.add(0, 2, 0, R.string.export_chat)
-        popup.menu.add(0, 6, 0, R.string.delete_chat)
-        if (Bridge.canLeave(chatId)) {
-            popup.menu.add(0, 3, 0, leaveLabel(listOf(chatId)))
-        }
-        popup.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                4 -> { Bridge.setMuted(chatId, !muted); true }
-                5 -> { Bridge.setArchived(chatId, !archived); true }
-                6 -> { deleteChatDialog(this, listOf(chatId)) { input.text.clear(); finish() }.show().tracked(); true }
-                1 -> {
-                    if (!Bridge.syncAllHistory(chatId)) {
-                        Toast.makeText(this, R.string.history_busy, Toast.LENGTH_SHORT).show()
-                    }
-                    true
-                }
-                2 -> { startChatExport(); true }
-                3 -> { confirmLeave(); true }
-                else -> false
-            }
-        }
+        actions.forEachIndexed { i, (label, _) -> popup.menu.add(0, i, 0, label) }
+        popup.setOnMenuItemClickListener { item -> actions[item.itemId].second(); true }
         showPopup(popup)
     }
 
@@ -1457,10 +1444,6 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             return
         }
         Calls.openScreen(this, chatId)
-    }
-
-    private fun confirmLeave() {
-        leaveChatDialog(this, listOf(chatId)) { deleted -> if (deleted) finish() }.show().tracked()
     }
 
     private fun startChatExport() {
@@ -1476,7 +1459,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         } catch (e: SecurityException) {
         }
         if (!Bridge.exportChat(chatId, uri)) {
-            Toast.makeText(this, R.string.export_failed, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.history_busy, Toast.LENGTH_SHORT).show()
         } else {
             updateSubtitle()
         }
@@ -1635,6 +1618,8 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         override fun onCreateActionMode(mode: android.view.ActionMode, menu: android.view.Menu): Boolean {
             menu.add(android.view.Menu.NONE, MENU_BOLD, 100, R.string.format_bold)
             menu.add(android.view.Menu.NONE, MENU_ITALIC, 101, R.string.format_italic)
+            menu.add(android.view.Menu.NONE, MENU_STRIKE, 102, R.string.format_strikethrough)
+            menu.add(android.view.Menu.NONE, MENU_MONO, 103, R.string.format_monospace)
             return true
         }
 
@@ -1642,46 +1627,58 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
 
         override fun onActionItemClicked(mode: android.view.ActionMode, item: android.view.MenuItem) =
             when (item.itemId) {
-                MENU_BOLD -> { markSelection('*'); true }
-                MENU_ITALIC -> { markSelection('_'); true }
+                MENU_BOLD -> { markSelection("*"); true }
+                MENU_ITALIC -> { markSelection("_"); true }
+                MENU_STRIKE -> { markSelection("~"); true }
+                MENU_MONO -> { markSelection("`"); true }
                 else -> false
             }
 
         override fun onDestroyActionMode(mode: android.view.ActionMode) {}
     }
 
-    private fun markSelection(marker: Char) {
+    private fun monoMarker(e: android.text.Editable, start: Int, end: Int): String {
+        val wrapped = start >= 3 && end + 3 <= e.length &&
+            e.substring(start - 3, start) == "```" && e.substring(end, end + 3) == "```"
+        val fenced = end - start > 6 && e.startsWith("```", start) && e.substring(end - 3, end) == "```"
+        return if (wrapped || fenced || e.substring(start, end).contains('\n')) "```" else "`"
+    }
+
+    private fun markSelection(style: String) {
         val e = input.text
         val start = minOf(input.selectionStart, input.selectionEnd)
         val end = maxOf(input.selectionStart, input.selectionEnd)
         if (start < 0 || end <= start) return
-        val m = marker.toString()
+        val m = if (style == "`") monoMarker(e, start, end) else style
+        val n = m.length
+        val marker = m[0]
         var left = start - 1
         while (left >= 0 && isMarker(e[left]) && e[left] != marker) left--
         var right = end
         while (right < e.length && isMarker(e[right]) && e[right] != marker) right++
         when {
-            left >= 0 && right < e.length && e[left] == marker && e[right] == marker -> {
-                e.delete(right, right + 1)
-                e.delete(left, left + 1)
-                input.setSelection(start - 1, end - 1)
+            left - n + 1 >= 0 && right + n <= e.length &&
+                e.substring(left - n + 1, left + 1) == m && e.substring(right, right + n) == m -> {
+                e.delete(right, right + n)
+                e.delete(left - n + 1, left + 1)
+                input.setSelection(start - n, end - n)
             }
-            end - start > 2 && e[start] == marker && e[end - 1] == marker -> {
-                e.delete(end - 1, end)
-                e.delete(start, start + 1)
-                input.setSelection(start, end - 2)
+            end - start > 2 * n && e.startsWith(m, start) && e.substring(end - n, end) == m -> {
+                e.delete(end - n, end)
+                e.delete(start, start + n)
+                input.setSelection(start, end - 2 * n)
             }
             else -> {
                 e.insert(end, m)
                 e.insert(start, m)
-                input.setSelection(start + 1, end + 1)
+                input.setSelection(start + n, end + n)
             }
         }
     }
 
     private fun recordPrefix(): String = if (recordViewOnce) "🔒  " else ""
 
-    private fun isMarker(c: Char): Boolean = c == '*' || c == '_'
+    private fun isMarker(c: Char): Boolean = c == '*' || c == '_' || c == '~' || c == '`'
 
     private fun saveDraft() {
         if (editTarget != null) return
@@ -2068,7 +2065,9 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
 
     private fun saveSticker(msg: MessageRow) {
         io.execute {
-            val ok = Stickers.save(this, File(msg.filePath))
+            val file = File(msg.filePath)
+            val ok = if (msg.msgType == "sticker") Stickers.save(this, file)
+            else Stickers.import(this, Uri.fromFile(file))
             runOnUiThread {
                 Toast.makeText(
                     this, if (ok) R.string.sticker_saved else R.string.sticker_save_failed,
@@ -2382,7 +2381,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             }
         }) { id ->
             Bridge.rememberContact(id, name)
-            openContactChat(id, name)
+            openChatScreen(id, name)
         }
     }
 
@@ -2392,13 +2391,6 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
                 .putExtra("chatId", chatId)
                 .putExtra("chatName", chatDisplayName)
         )
-    }
-
-    private fun openContactChat(id: String, name: String) {
-        val intent = Intent(this, ChatActivity::class.java)
-        intent.putExtra("chatId", id)
-        intent.putExtra("chatName", name)
-        startActivity(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -2448,14 +2440,8 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         cancellable: Boolean = false,
         onChosen: () -> Unit = {},
     ) {
-        showDialog {
-            if (titleRes != null) setTitle(titleRes)
-            setItems(actions.map { it.first }.toTypedArray()) { _, which ->
-                actions[which].second()
-                onChosen()
-            }
-            if (cancellable) setNegativeButton(android.R.string.cancel, null)
-        }
+        actionsDialog(actions, titleRes?.let { getString(it) }, cancellable = cancellable, onChosen = onChosen)
+            .show().tracked()
     }
 
     private fun showMessageActions(msg: MessageRow) {
@@ -2463,7 +2449,8 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         fun add(res: Int, action: () -> Unit) = actions.add(getString(res) to action)
 
         if (msg.msgType in SYSTEM_TYPES) {
-            add(R.string.delete) { confirmDelete(listOf(msg)) }
+            add(R.string.delete_for_me) { confirmDelete(listOf(msg), everyone = false) }
+            add(R.string.select_message) { adapter.startSelection(msg) }
             showActionDialog(actions)
             return
         }
@@ -2473,12 +2460,15 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         add(R.string.react) { showReactionPicker(msg) }
         if (msg.text.isNotEmpty() && msg.msgType != "audio") add(R.string.copy) { copyText(msg.text) }
         if (msg.msgType in FILE_MEDIA_TYPES) add(R.string.save_to_downloads) { saveToDownloads(msg) }
-        if (msg.msgType == "sticker" && Bridge.fileOnDisk(msg)) add(R.string.sticker_save) { saveSticker(msg) }
+        if (msg.msgType in PICTURE_TYPES && Bridge.fileOnDisk(msg)) add(R.string.sticker_save) { saveSticker(msg) }
         if (msg.msgType != "" && msg.msgType != "poll" && !labelOnly) add(R.string.share) { shareMessage(msg) }
         msg.pollData?.let { poll ->
             if (Bridge.pollVotersVisible(chatId)) add(R.string.poll_view_votes) { showPollVotes(msg, poll) }
             if (!poll.closed && !msg.sendPending && Bridge.canClosePoll(msg)) {
-                add(R.string.poll_close) { Bridge.closePoll(msg) }
+                add(R.string.poll_close) {
+                    confirm(getString(R.string.poll_close_confirm), null, R.string.poll_close) { Bridge.closePoll(msg) }
+                        .tracked()
+                }
             }
         }
         if (!labelOnly) add(R.string.forward) { pickForwardTarget(msg) }
@@ -2487,7 +2477,11 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         if (msg.fromMe && (msg.msgType == "" || captionEditable) && Bridge.canEdit(msg)) {
             add(R.string.edit) { startEdit(msg) }
         }
-        add(R.string.delete) { confirmDelete(listOf(msg)) }
+        add(R.string.select_message) { adapter.startSelection(msg) }
+        if (canDeleteForEveryone(listOf(msg))) {
+            add(R.string.delete_for_everyone) { confirmDelete(listOf(msg), everyone = true) }
+        }
+        add(R.string.delete_for_me) { confirmDelete(listOf(msg), everyone = false) }
 
         showActionDialog(actions)
     }
@@ -2564,7 +2558,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         if (senderId == Bridge.selfIdOf(chatId)) return
         Io.lookup.execute {
             val target = Bridge.resolveChatId(senderId)
-            runOnUiThread { if (!isFinishing) openContactChat(target, name) }
+            runOnUiThread { if (!isFinishing) openChatScreen(target, name) }
         }
     }
 
@@ -2725,7 +2719,26 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         return true
     }
 
-    private fun confirmDelete(all: List<MessageRow>, onDone: () -> Unit = {}) {
+    private fun canDeleteForEveryone(msgs: List<MessageRow>): Boolean {
+        val rest = msgs.filterNot { Bridge.isCancelable(it) }
+        return rest.isNotEmpty() && rest.all { Bridge.canDeleteForEveryone(it) && !it.sendFailed }
+    }
+
+    private fun deleteSelected(msgs: List<MessageRow>, onDone: () -> Unit) {
+        if (!canDeleteForEveryone(msgs)) {
+            confirmDelete(msgs, everyone = false, onDone = onDone)
+            return
+        }
+        showActionDialog(
+            listOf(
+                getString(R.string.delete_for_everyone) to { confirmDelete(msgs, everyone = true, onDone = onDone) },
+                getString(R.string.delete_for_me) to { confirmDelete(msgs, everyone = false, onDone = onDone) },
+            ),
+            R.string.delete_message, cancellable = true,
+        )
+    }
+
+    private fun confirmDelete(all: List<MessageRow>, everyone: Boolean, onDone: () -> Unit = {}) {
         val (sending, msgs) = all.partition { Bridge.isCancelable(it) }
         if (msgs.isEmpty()) {
             for (m in sending) Bridge.cancelSend(m)
@@ -2748,55 +2761,44 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
                 }
             }
         }
-        val options = ArrayList<Pair<String, () -> Unit>>()
-        if (msgs.all { Bridge.canDeleteForEveryone(it) && !it.sendFailed }) {
-            options.add(getString(R.string.delete_for_everyone) to whenUnchanged { fresh ->
-                for (m in fresh) Bridge.deleteForEveryone(m.chatId, m.id)
-            })
+        val forEveryone = everyone
+        val title = if (all.size == 1) {
+            getString(if (forEveryone) R.string.delete_for_everyone_title else R.string.delete_for_me_title)
+        } else {
+            resources.getQuantityString(
+                if (forEveryone) R.plurals.delete_messages_for_everyone else R.plurals.delete_messages_for_me,
+                all.size, all.size,
+            )
         }
-        options.add(getString(R.string.delete_for_me) to whenUnchanged { fresh ->
-            Bridge.deleteForMe(fresh)
-        })
-        showActionDialog(options, R.string.delete_message, cancellable = true)
+        val action = whenUnchanged { fresh ->
+            if (forEveryone) for (m in fresh) Bridge.deleteForEveryone(m.chatId, m.id)
+            else Bridge.deleteForMe(fresh)
+        }
+        confirm(title, null, R.string.delete) { action() }.tracked()
     }
 
     private fun shareMessage(msg: MessageRow) {
-        val intent = Intent(Intent.ACTION_SEND)
         if (msg.msgType == "location") {
             val coords = msg.coordinates()
-            val link = MAP_LINK_PREFIX + coords
-            intent.type = "text/plain"
-            intent.putExtra(
-                Intent.EXTRA_TEXT,
-                listOf(msg.text, coords, link).filter { it.isNotEmpty() }.joinToString("\n")
-            )
-            startActivity(Intent.createChooser(intent, getString(R.string.share)))
+            shareText(listOf(msg.text, coords, MAP_LINK_PREFIX + coords).filter { it.isNotEmpty() }.joinToString("\n"))
             return
         }
-        if (msg.msgType != "" && msg.msgType != "contact") {
-            if (Bridge.stagedFileInUse(msg)) {
-                Toast.makeText(this, R.string.still_sending, Toast.LENGTH_SHORT).show()
-                return
-            }
-            if (!Bridge.fileOnDisk(msg)) {
-                downloadWithToast(msg)
-                return
-            }
-            val (uri, mime) = providedFile(File(msg.filePath), "*/*") ?: run {
-                Toast.makeText(this, R.string.share_failed, Toast.LENGTH_SHORT).show()
-                return
-            }
-            intent.type = mime
-            intent.putExtra(Intent.EXTRA_STREAM, uri)
-            if (msg.msgType in PICTURE_TYPES && msg.text.isNotEmpty()) {
-                intent.putExtra(Intent.EXTRA_TEXT, msg.text)
-            }
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } else {
-            intent.type = "text/plain"
-            intent.putExtra(Intent.EXTRA_TEXT, msg.text)
+        if (msg.msgType == "" || msg.msgType == "contact") {
+            shareText(msg.text)
+            return
         }
-        startActivity(Intent.createChooser(intent, getString(R.string.share)))
+        if (Bridge.stagedFileInUse(msg)) {
+            Toast.makeText(this, R.string.still_sending, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!Bridge.fileOnDisk(msg)) {
+            downloadWithToast(msg)
+            return
+        }
+        val caption = if (msg.msgType in PICTURE_TYPES) msg.text else ""
+        if (!shareFile(File(msg.filePath), "*/*", caption)) {
+            Toast.makeText(this, R.string.share_failed, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun copyText(text: String) {
@@ -2813,7 +2815,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (ids.isEmpty()) {
-                    Toast.makeText(this, R.string.no_chats, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, R.string.no_targets, Toast.LENGTH_SHORT).show()
                     return@runOnUiThread
                 }
                 showTargetPicker(R.string.forward_to, labels, ids) { onPick(it) }.tracked()
@@ -2852,9 +2854,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         }
 
         override fun onPrepareActionMode(mode: androidx.appcompat.view.ActionMode, menu: android.view.Menu): Boolean {
-            val msgs = adapter.selectedMessages()
-            menu.findItem(M_DELETE)?.isVisible = msgs.isNotEmpty() && msgs.all { it.fromMe }
-            return true
+            return false
         }
 
         override fun onActionItemClicked(mode: androidx.appcompat.view.ActionMode, item: android.view.MenuItem): Boolean {
@@ -2863,7 +2863,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
             when (item.itemId) {
                 M_FORWARD -> forwardSelected(msgs)
                 M_COPY -> { copySelected(msgs); mode.finish() }
-                M_DELETE -> confirmDelete(msgs) { actionMode?.finish() }
+                M_DELETE -> deleteSelected(msgs) { actionMode?.finish() }
             }
             return true
         }
@@ -2882,6 +2882,10 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     }
 
     private fun forwardSelected(msgs: List<MessageRow>) {
+        if (msgs.all { it.isLabelOnly() || it.msgType in SYSTEM_TYPES }) {
+            Toast.makeText(this, R.string.nothing_to_forward, Toast.LENGTH_SHORT).show()
+            return
+        }
         showForwardPicker { targets ->
             forwardMessagesToTargets(msgs, targets)
             actionMode?.finish()
@@ -2904,7 +2908,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         val toastRes = when {
             ready.isNotEmpty() -> R.string.forwarded
             stillSending -> R.string.still_sending
-            else -> R.string.share_failed
+            else -> R.string.nothing_to_forward
         }
         Toast.makeText(this, toastRes, Toast.LENGTH_SHORT).show()
     }
