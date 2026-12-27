@@ -1292,7 +1292,7 @@ func sendAudioMessage(connId int, chatId string, msgId string, filePath string, 
 		})
 }
 
-func sendDocumentMessage(connId int, chatId string, msgId string, filePath string, fileName string, mimeType string, quotedId string, quotedText string, quotedSender string) string {
+func sendDocumentMessage(connId int, chatId string, msgId string, filePath string, fileName string, mimeType string, caption string, quotedId string, quotedText string, quotedSender string) string {
 	c := getConn(connId)
 	if c == nil {
 		return ""
@@ -1314,6 +1314,9 @@ func sendDocumentMessage(connId int, chatId string, msgId string, filePath strin
 				FileSHA256:    uploaded.FileSHA256,
 				FileLength:    proto.Uint64(uploaded.FileLength),
 				FileName:      proto.String(fileName),
+			}
+			if caption != "" {
+				documentMessage.Caption = proto.String(caption)
 			}
 			documentMessage.ContextInfo = buildQuoteContext(quotedId, quotedText, quotedSender)
 			return &waE2E.Message{DocumentMessage: &documentMessage}, extFromFileName(fileName, ".bin")
@@ -1353,7 +1356,8 @@ func mediaInfo(handle string) obj {
 		for _, b := range ptr.GetAudioWaveform() {
 			waveform = append(waveform, int(b)*100/255)
 		}
-		return obj{"size": ptr.GetSize(), "waveform": waveform}
+		return obj{"size": ptr.GetSize(), "waveform": waveform, "voice": sgVoice(ptr.GetFlags()),
+			"file_name": ptr.GetFileName(), "duration_s": int(ptr.GetAudioDurationSeconds())}
 	}
 	kind, m := parseWaFileId(handle)
 	if m == nil {
@@ -1362,13 +1366,17 @@ func mediaInfo(handle string) obj {
 	vid, isVid := m.(*waE2E.VideoMessage)
 	img, isImg := m.(*waE2E.ImageMessage)
 	var waveform []int
+	voice, seconds := false, 0
 	if aud, ok := m.(*waE2E.AudioMessage); ok {
 		for _, b := range aud.GetWaveform() {
 			waveform = append(waveform, int(b))
 		}
+		voice, seconds = audioType(aud) == "audio", int(aud.GetSeconds())
 	}
 	return obj{
 		"waveform":    waveform,
+		"voice":       voice,
+		"duration_s":  seconds,
 		"size":        m.GetFileLength(),
 		"gif":         isVid && kind == "vid" && vid.GetGifPlayback(),
 		"editable":    (isImg && !img.GetViewOnce()) || (isVid && !vid.GetViewOnce()),
@@ -1540,6 +1548,28 @@ func sweepPartials(dir string, marker string) {
 		}
 		_ = os.Remove(dir + "/" + name)
 	}
+}
+
+func musicMeta(handle string) (name string, seconds int) {
+	if strings.HasPrefix(handle, sgIDPrefix) {
+		if ptr, err := sgParseFileID(handle); err == nil {
+			return ptr.GetFileName(), int(ptr.GetAudioDurationSeconds())
+		}
+		return "", 0
+	}
+	if _, m := parseWaFileId(handle); m != nil {
+		if aud, ok := m.(*waE2E.AudioMessage); ok {
+			return "", int(aud.GetSeconds())
+		}
+	}
+	return "", 0
+}
+
+func audioType(aud *waE2E.AudioMessage) string {
+	if aud.GetPTT() || len(aud.GetWaveform()) > 0 {
+		return "audio"
+	}
+	return "music"
 }
 
 func formatDuration(seconds int) string {
@@ -3451,8 +3481,10 @@ func getMessageContent(msg *waE2E.Message, ownSend bool) (msgContent, bool) {
 			return msgContent{msgType: viewOnceType}, true
 		}
 		m := fromContext(aud.GetContextInfo())
-		m.text = formatDuration(int(aud.GetSeconds()))
-		m.msgType, m.fileId = "audio", encodeFileId("aud", aud)
+		m.msgType, m.fileId = audioType(aud), encodeFileId("aud", aud)
+		if m.msgType == "audio" {
+			m.text = formatDuration(int(aud.GetSeconds()))
+		}
 		m.fileSize = int64(aud.GetFileLength())
 		return m, true
 	}

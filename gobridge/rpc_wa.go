@@ -22,7 +22,7 @@ func waSend(connId int, p sendParams) (any, error) {
 	case "voice":
 		id = sendAudioMessage(connId, p.ChatID, p.MessageID, p.FilePath, p.DurationS, qid, qtext, qsender, p.Waveform, p.ViewOnce)
 	case "document":
-		id = sendDocumentMessage(connId, p.ChatID, p.MessageID, p.FilePath, p.FileName, p.Mime, qid, qtext, qsender)
+		id = sendDocumentMessage(connId, p.ChatID, p.MessageID, p.FilePath, p.FileName, p.Mime, p.Text, qid, qtext, qsender)
 	case "sticker":
 		id = sendStickerMessage(connId, p.ChatID, p.MessageID, p.FilePath, p.Width, p.Height, p.Animated, qid, qtext, qsender)
 	case "location":

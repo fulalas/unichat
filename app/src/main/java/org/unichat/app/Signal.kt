@@ -436,7 +436,7 @@ object Signal : BridgeListener {
         fromMe: Boolean, timeSent: Long, isRead: Boolean, msgType: String, fileId: String,
         fileSize: Long, latitude: Double, longitude: Double,
         isHistory: Boolean, isEdited: Boolean, quotedId: String, quotedText: String,
-        quotedType: String, senderName: String, isForwarded: Boolean,
+        quotedType: String, senderName: String, isForwarded: Boolean, fileName: String, durationS: Int,
     ) {
         Bridge.ingestMessage(
             MessageRow(
@@ -445,7 +445,8 @@ object Signal : BridgeListener {
                 edited = isEdited, editTime = if (isEdited) timeSent else 0,
                 quotedId = quotedId, quotedText = quotedText,
                 quotedType = quotedType, senderName = senderName,
-                forwarded = isForwarded, latitude = latitude, longitude = longitude
+                forwarded = isForwarded, latitude = latitude, longitude = longitude,
+                fileName = fileName, duration = durationS,
             ),
             notify = !isHistory,
             fetchMedia = !fromMe,

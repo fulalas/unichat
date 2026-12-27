@@ -119,7 +119,32 @@ private const val UNREAD_REACTION_PAGE = 100
         }
     }
 
+    fun musicRows(chatId: String, ids: List<String>): List<Retype>? {
+        val numeric = ids.mapNotNull { it.toLongOrNull() }
+        if (numeric.isEmpty()) return emptyList()
+        val res = reply(
+            JSONObject().put("@type", "getMessages").put("chat_id", chatIdOf(chatId))
+                .put("message_ids", JSONArray(numeric)), 15_000
+        ) ?: return null
+        if (res.optString("@type") == "error" && res.optInt("code") != 400) return null
+        val msgs = res.optJSONArray("messages") ?: return emptyList()
+        return (0 until msgs.length())
+            .mapNotNull { i -> msgs.optJSONObject(i)?.let(::parseMessageSafe) }
+            .filter { it.msgType == "music" }
+            .map { Retype(it.chatId, it.id, it.text, it.fileName, it.duration) }
+    }
+
     private fun request(obj: JSONObject, timeoutMs: Long = 15_000): JSONObject? {
+        val res = reply(obj, timeoutMs)
+        if (res != null && res.optString("@type") == "error") {
+            lastError = res.optString("message")
+            Log.w(TAG, "request failed: ${obj.optString("@type")} -> $lastError")
+            return null
+        }
+        return res
+    }
+
+    private fun reply(obj: JSONObject, timeoutMs: Long): JSONObject? {
         val extra = nextExtra.getAndIncrement()
         val latch = CountDownLatch(1)
         val slot = arrayOfNulls<JSONObject>(1)
@@ -133,13 +158,7 @@ private const val UNREAD_REACTION_PAGE = 100
         } finally {
             pending.remove(extra)
         }
-        val res = slot[0]
-        if (res != null && res.optString("@type") == "error") {
-            lastError = res.optString("message")
-            Log.w(TAG, "request failed: ${obj.optString("@type")} -> $lastError")
-            return null
-        }
-        return res
+        return slot[0]
     }
 
     private fun receiveLoop() {
@@ -192,6 +211,7 @@ private const val UNREAD_REACTION_PAGE = 100
             "authorizationStateReady" -> {
                 ctx?.let { Prefs.setTgLinked(it, true) }
                 readyLatch.countDown()
+                ctx?.let { Bridge.onTgReady(it) }
                 executor.execute {
                     if (!ready) {
                         ready = true
@@ -626,6 +646,8 @@ private const val UNREAD_REACTION_PAGE = 100
         var fileId = fileOf(content)?.optInt("id")?.toString() ?: ""
         val fileSize = fileOf(content)?.optLong("size") ?: 0L
         var listened = false
+        var fileName = ""
+        var duration = 0
         var latitude = 0.0
         var longitude = 0.0
         when (content.optString("@type")) {
@@ -651,8 +673,11 @@ private const val UNREAD_REACTION_PAGE = 100
                 listened = content.optBoolean("is_listened")
             }
             "messageAudio" -> {
-                msgType = "document"
-                text = content.getJSONObject("audio").optString("file_name").ifEmpty { "audio" }
+                msgType = "music"
+                text = markedText(content.optJSONObject("caption"))
+                val audio = content.getJSONObject("audio")
+                fileName = audio.optString("file_name")
+                duration = audio.optInt("duration")
             }
             "messageDocument" -> {
                 msgType = "document"
@@ -782,6 +807,7 @@ private const val UNREAD_REACTION_PAGE = 100
             senderName = senderName,
             forwarded = msg.optJSONObject("forward_info") != null,
             played = listened,
+            fileName = fileName, duration = duration,
         )
     }
 
@@ -1341,7 +1367,8 @@ private const val UNREAD_REACTION_PAGE = 100
         "messageAnimation" -> "gif"
         "messageVideoNote" -> "videonote"
         "messageVoiceNote" -> "audio"
-        "messageAudio", "messageDocument" -> "document"
+        "messageAudio" -> "music"
+        "messageDocument" -> "document"
         "messageLocation", "messageVenue" -> "location"
         "messageContact" -> "contact"
         "messagePoll" -> "poll"

@@ -967,12 +967,8 @@ func (c *sgConn) handleChatEvent(evt *events.ChatEvent) {
 				} else {
 					id = fmt.Sprintf("%s~%d", msgID, i)
 				}
-				label := caption
-				if kind == "document" && label == "" {
-					label = att.GetFileName()
-				}
 				c.listener.OnMessage(
-					chatID, id, senderID, label,
+					chatID, id, senderID, sgLabel(kind, caption, att.GetFileName()),
 					fromMe, timeSent, false, kind, sgFileID(att), int64(att.GetSize()),
 					0, 0, false, false, quotedID, quotedText, "", "", false,
 				)
@@ -1544,10 +1540,16 @@ func sgEchoOwn(c *sgConn, chatId, msgID, text, msgType, fileID string, fileSize 
 	c.listener.OnChat(chatId, "", 0, false, timeSent)
 }
 
+func sgVoice(flags uint32) bool {
+	return flags&uint32(signalpb.AttachmentPointer_VOICE_MESSAGE) != 0
+}
+
 func sgAttachmentKind(mime string, flags uint32) string {
 	switch {
-	case flags&uint32(signalpb.AttachmentPointer_VOICE_MESSAGE) != 0, strings.HasPrefix(mime, "audio/"):
+	case sgVoice(flags):
 		return "audio"
+	case strings.HasPrefix(mime, "audio/"):
+		return "music"
 	case strings.HasPrefix(mime, "image/"):
 		return "image"
 	case strings.HasPrefix(mime, "video/") && flags&uint32(signalpb.AttachmentPointer_GIF) != 0:
@@ -1557,6 +1559,13 @@ func sgAttachmentKind(mime string, flags uint32) string {
 	default:
 		return "document"
 	}
+}
+
+func sgLabel(kind, caption, fileName string) string {
+	if caption == "" && kind == "document" {
+		return fileName
+	}
+	return caption
 }
 
 func sgFileID(ptr *signalpb.AttachmentPointer) string {
@@ -1643,11 +1652,7 @@ func signalSendAttachment(
 		dm.Body = proto.String(caption)
 	}
 	kind := sgAttachmentKind(mime, ptr.GetFlags())
-	label := caption
-	if kind == "document" && label == "" {
-		label = filepath.Base(path)
-	}
-	sgEchoOwn(c, chatId, msgID, label, kind, sgFileID(ptr), info.Size(), int64(timestamp/1000))
+	sgEchoOwn(c, chatId, msgID, sgLabel(kind, caption, filepath.Base(path)), kind, sgFileID(ptr), info.Size(), int64(timestamp/1000))
 	if err := sgSend(c, client, chatId, &signalpb.Content{
 		Content: &signalpb.Content_DataMessage{DataMessage: dm},
 	}); err != nil {

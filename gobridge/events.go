@@ -11,9 +11,11 @@ type EventSink interface {
 type jsonEvents struct{ sink EventSink }
 
 type evMedia struct {
-	Handle   string `json:"handle"`
-	Size     int64  `json:"size,omitempty"`
-	Animated bool   `json:"animated,omitempty"`
+	Handle    string `json:"handle"`
+	Size      int64  `json:"size,omitempty"`
+	Animated  bool   `json:"animated,omitempty"`
+	FileName  string `json:"file_name,omitempty"`
+	DurationS int    `json:"duration_s,omitempty"`
 }
 
 type evContent struct {
@@ -46,7 +48,7 @@ type evMessage struct {
 }
 
 var kindOfType = map[string]string{
-	"": "text", "image": "photo", "audio": "voice", "gif": "video",
+	"": "text", "image": "photo", "audio": "voice", "music": "audio", "gif": "video",
 	"livelocation": "live_location", "groupinvite": "invite",
 }
 
@@ -58,6 +60,9 @@ func contentOf(msgType, text, fileId string, fileSize int64, lat, lon float64) e
 	c := evContent{Kind: kind, Text: text, Latitude: lat, Longitude: lon}
 	if fileId != "" {
 		c.Media = &evMedia{Handle: fileId, Size: fileSize, Animated: msgType == "gif"}
+		if msgType == "music" {
+			c.Media.FileName, c.Media.DurationS = musicMeta(fileId)
+		}
 	}
 	return c
 }

@@ -174,6 +174,7 @@
     <string name="undecryptable_label">Warte auf diese Nachricht</string>
     <string name="unsupported_label">Nicht unterstützte Nachricht</string>
     <string name="document_label">Datei</string>
+    <string name="audio_label">Audio</string>
     <string name="contact_label">Kontaktkarte</string>
     <string name="add_to_contacts">Kontakt hinzufügen</string>
     <string name="message_contact">Nachricht</string>

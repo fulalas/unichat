@@ -119,16 +119,58 @@ object Bridge : BridgeListener {
 
     @Volatile private var warmingUp = false
 
-    private fun typeWaGifs(ctx: Context) {
-        val gifs = db.waVideoFileIds()
-            .filter { mediaInfo(it.third)?.optBoolean("gif") == true }
-            .map { it.first to it.second }
-        db.setMsgTypes(gifs, "gif")
-        Prefs.setWaGifsTyped(ctx)
-        if (gifs.isEmpty()) return
-        for (chatId in gifs.mapTo(HashSet()) { it.first }) notifyChat(chatId)
-        notifyChatsChanged()
+    private val runningJobs = ConcurrentHashMap.newKeySet<String>()
+
+    private fun retypeOnce(ctx: Context, key: String, msgType: String, find: () -> List<Retype>?) {
+        if (Prefs.jobDone(ctx, key) || !runningJobs.add(key)) return
+        Thread({
+            try {
+                val rows = find() ?: return@Thread
+                db.setMsgTypes(rows, msgType)
+                Prefs.setJobDone(ctx, key)
+                if (rows.isEmpty()) return@Thread
+                for (chatId in rows.mapTo(HashSet()) { it.chatId }) notifyChat(chatId)
+                notifyChatsChanged()
+            } finally {
+                runningJobs.remove(key)
+            }
+        }, key).start()
     }
+
+    private fun waGifs(): List<Retype>? {
+        val out = ArrayList<Retype>()
+        for ((chatId, id, fileId) in db.waVideoFileIds()) {
+            val info = mediaInfo(fileId) ?: return null
+            if (info.optBoolean("gif")) out += Retype(chatId, id)
+        }
+        return out
+    }
+
+    private fun storedMusic(): List<Retype>? {
+        val out = ArrayList<Retype>()
+        for ((chatId, id, fileId) in db.storedAudio()) {
+            val info = mediaInfo(fileId) ?: return null
+            if (!info.optBoolean("voice", true)) {
+                out += Retype(
+                    chatId, id, if (fileId.startsWith("aud:")) "" else null,
+                    info.optString("file_name"), info.optInt("duration_s"),
+                )
+            }
+        }
+        return out
+    }
+
+    private fun tgMusic(): List<Retype>? {
+        val out = ArrayList<Retype>()
+        for ((chatId, ids) in db.tgDocumentIds().groupBy({ it.first }, { it.second })) {
+            for (chunk in ids.chunked(100)) {
+                out += Tg.musicRows(chatId, chunk) ?: return null
+            }
+        }
+        return out
+    }
+
+    internal fun onTgReady(ctx: Context) = retypeOnce(ctx, Prefs.JOB_TG_MUSIC, "music", ::tgMusic)
     private var pendingSwept = false
 
     @Synchronized
@@ -155,7 +197,8 @@ object Bridge : BridgeListener {
             AudioPlayer.onPlayStarted = { _, chatId, msgId -> markVoicePlayed(chatId, msgId) }
             AudioPlayer.onSessionEnded = { disarmAutoPlay() }
             executor.execute { cleanStaleCache(appContext) }
-            if (!Prefs.waGifsTyped(appContext)) executor.execute { typeWaGifs(appContext) }
+            retypeOnce(appContext, Prefs.JOB_WA_GIFS, "gif", ::waGifs)
+            retypeOnce(appContext, Prefs.JOB_MUSIC, "music", ::storedMusic)
         }
         return connId >= 0
     }
@@ -208,7 +251,7 @@ object Bridge : BridgeListener {
         if (chatId.isEmpty() || msgId.isEmpty()) return
         executor.execute {
             val msg = db.audioMessage(chatId, msgId) ?: return@execute
-            if (msg.fromMe || msg.played || msg.msgType != "audio") return@execute
+            if (msg.fromMe || msg.played || msg.msgType !in PLAYABLE_TYPES) return@execute
             db.setPlayed(chatId, msg.id)
             proto(chatId).markVoicePlayed(msg)
             notifyChat(chatId)
@@ -415,7 +458,7 @@ object Bridge : BridgeListener {
             chatId: String, msgId: String, path: String, name: String, mime: String,
             quoted: MessageRow?, caption: String,
         ): String = Signal.sendAttachment(
-            chatId, msgId, path, "", mime.ifEmpty { "application/octet-stream" }
+            chatId, msgId, path, caption, mime.ifEmpty { "application/octet-stream" }
         )
         override fun sendLocation(
             chatId: String, msgId: String, latitude: Double, longitude: Double,
@@ -593,7 +636,10 @@ object Bridge : BridgeListener {
             chatId: String, msgId: String, path: String, name: String, mime: String,
             quoted: MessageRow?, caption: String,
         ): String {
-            return waSend(chatId, msgId, "document", quoted, "file_path" to path, "file_name" to name, "mime" to mime)
+            return waSend(
+                chatId, msgId, "document", quoted, "file_path" to path, "file_name" to name, "mime" to mime,
+                "text" to caption,
+            )
         }
 
         override fun sendLocation(
@@ -1098,7 +1144,7 @@ object Bridge : BridgeListener {
 
     private fun armSendWatchdog(row: MessageRow) {
         val key = msgKey(row.chatId, row.id)
-        val media = row.msgType in NEEDS_LOCAL_FILE
+        val media = row.msgType in FILE_TYPES
         watchdogs.put(key, retryScheduler.schedule({
             watchdogs.remove(key)
             if (db.isSendPending(row.chatId, row.id)) {
@@ -1535,7 +1581,7 @@ object Bridge : BridgeListener {
     }
 
     private fun canResend(msg: MessageRow): Boolean {
-        if (msg.msgType in NEEDS_LOCAL_FILE && !fileOnDisk(msg)) return false
+        if (msg.msgType in FILE_TYPES && !fileOnDisk(msg)) return false
         if (msg.msgType == "poll" && msg.pollData == null) return false
         if (msg.msgType == "contact" && msg.text.lines().count { it.isNotBlank() } < 2) return false
         return true
@@ -1589,6 +1635,10 @@ object Bridge : BridgeListener {
             target, msgId, m.filePath, m.text, mimeOfPath(m.filePath), quoted,
             rejectedPhotoCaptions[m.filePath] ?: "",
         )
+        "music" -> p.sendDocument(
+            target, msgId, m.filePath, m.fileName.ifEmpty { java.io.File(m.filePath).name },
+            mimeOfPath(m.filePath), quoted, m.text,
+        )
         "location" -> p.sendLocation(target, msgId, m.latitude, m.longitude)
         "contact" -> {
             val card = m.text.lines().filter { it.isNotBlank() }
@@ -1599,8 +1649,6 @@ object Bridge : BridgeListener {
     }
 
     private val retrying = ConcurrentHashMap.newKeySet<String>()
-
-    private val NEEDS_LOCAL_FILE = FRAMED_TYPES + VIDEO_TYPES + setOf("audio", "document")
 
     private val RETRY_DELAYS_SECONDS = longArrayOf(2, 4, 8, 16, 32, 64, 64, 64, 64, 64)
     private val retryScheduler = Executors.newSingleThreadScheduledExecutor()
@@ -1942,7 +1990,7 @@ object Bridge : BridgeListener {
         return m.copy(msgType = "document", text = java.io.File(m.filePath).name)
     }
 
-    private fun fetchable(m: MessageRow): Boolean = m.msgType !in NEEDS_LOCAL_FILE ||
+    private fun fetchable(m: MessageRow): Boolean = m.msgType !in FILE_TYPES ||
         m.fileId.isNotEmpty() || storedFile(m.chatId, m.id).isNotEmpty()
 
     private fun storedFile(chatId: String, msgId: String): String {
@@ -1951,7 +1999,7 @@ object Bridge : BridgeListener {
     }
 
     private fun withLocalFile(m: MessageRow): MessageRow? {
-        if (m.msgType !in NEEDS_LOCAL_FILE) return m
+        if (m.msgType !in FILE_TYPES) return m
         storedFile(m.chatId, m.id).let { if (it.isNotEmpty()) return m.copy(filePath = it) }
         val key = m.chatId + "/" + m.id
         val latch = fileWaits.computeIfAbsent(key) { CountDownLatch(1) }
@@ -2919,7 +2967,7 @@ object Bridge : BridgeListener {
         fromMe: Boolean, timeSent: Long, isRead: Boolean, msgType: String, fileId: String,
         fileSize: Long, latitude: Double, longitude: Double,
         isHistory: Boolean, isEdited: Boolean, quotedId: String, quotedText: String,
-        quotedType: String, senderName: String, isForwarded: Boolean,
+        quotedType: String, senderName: String, isForwarded: Boolean, fileName: String, durationS: Int,
     ) {
         if (wiping) return
         val isResend = resendPending.remove(msgId)
@@ -2931,7 +2979,8 @@ object Bridge : BridgeListener {
                 edited = isEdited, editTime = if (isEdited) timeSent else 0,
                 quotedId = quotedId, quotedText = quotedText,
                 quotedType = quotedType, senderName = senderName,
-                forwarded = isForwarded, latitude = latitude, longitude = longitude
+                forwarded = isForwarded, latitude = latitude, longitude = longitude,
+                fileName = fileName, duration = durationS,
             ),
             notify = !isHistory && !isResend && msgType != UNDECRYPTABLE_TYPE && albumParentId(msgId) == null,
             fetchMedia = !isHistory,

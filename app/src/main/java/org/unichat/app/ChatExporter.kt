@@ -47,7 +47,7 @@ object ChatExporter {
             else -> ""
         }
         val body =
-            previewLabel(context, m.msgType, resolveMentions(m.text, names), emoji = true, detail = detail)
+            previewLabel(context, m.msgType, resolveMentions(m.text.ifEmpty { m.fileName }, names), emoji = true, detail = detail)
         val edited = if (m.edited) " " + context.getString(R.string.export_edited) else ""
         val deleted = if (m.deleted) " " + context.getString(R.string.export_deleted) else ""
         return "$stamp - $sender: $body$edited$deleted"

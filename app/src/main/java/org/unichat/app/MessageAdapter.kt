@@ -184,7 +184,7 @@ class MessageAdapter(
         for (i in 0 until recycler.childCount) {
             val holder = recycler.getChildViewHolder(recycler.getChildAt(i)) as? Holder ?: continue
             val msg = holder.current ?: continue
-            if (msg.msgType != "audio") continue
+            if (msg.msgType !in PLAYABLE_TYPES) continue
             applyAudioState(holder, msg)
         }
     }
@@ -213,11 +213,17 @@ class MessageAdapter(
         }
         val speedLabel = AudioPlayer.speedLabel
         if (holder.audioSpeed.text != speedLabel) holder.audioSpeed.text = speedLabel
-        val duration = if (current) fmtSecs(AudioPlayer.positionMs) else msg.text
+        val music = msg.msgType == "music"
+        val duration = when {
+            current -> fmtSecs(AudioPlayer.positionMs)
+            !music -> msg.text
+            msg.duration > 0 -> TimeFormat.duration(msg.duration)
+            else -> ""
+        }
         if (holder.audioDuration.text != duration) holder.audioDuration.text = duration
         if (!seekDragging) {
-            holder.audioSeek.max =
-                if (current) maxOf(AudioPlayer.durationMs, 1) else maxOf(parseDurationMs(msg.text), 1)
+            val storedMs = if (music) msg.duration * 1000 else parseDurationMs(msg.text)
+            holder.audioSeek.max = if (current) maxOf(AudioPlayer.durationMs, 1) else maxOf(storedMs, 1)
             holder.audioSeek.progress = if (current) AudioPlayer.positionMs else 0
         }
     }
@@ -225,6 +231,10 @@ class MessageAdapter(
     private fun applyWaveform(holder: Holder, msg: MessageRow) {
         val key = Bridge.msgKey(msg.chatId, msg.id)
         holder.waveKey = key
+        if (msg.msgType != "audio") {
+            holder.wave.bars = Waveform.EMPTY
+            return
+        }
         holder.wave.bars = Waveform.cached(msg) ?: Waveform.EMPTY.also {
             Waveform.load(msg) { bars -> if (holder.waveKey == key) holder.wave.bars = bars }
         }
@@ -246,7 +256,7 @@ class MessageAdapter(
             if (msg.id != msgId || msg.filePath.isNotEmpty()) continue
             when (msg.msgType) {
                 "document", in VIDEO_TYPES -> applyFileState(holder, msg)
-                "audio" -> applyAudioState(holder, msg)
+                in PLAYABLE_TYPES -> applyAudioState(holder, msg)
                 in FRAMED_TYPES -> applyImageState(holder, msg)
             }
         }
@@ -364,7 +374,9 @@ class MessageAdapter(
         val gif = GifSlot(gifView)
         val imageTime: TextView = view.findViewById(R.id.imageTime)
         val imageSpinner: android.widget.ProgressBar = view.findViewById(R.id.imageSpinner)
+        val forwardedLabel: TextView = view.findViewById(R.id.forwardedLabel)
         val quotePreview: TextView = view.findViewById(R.id.quotePreview)
+        val audioTitle: TextView = view.findViewById(R.id.audioTitle)
         val audioRow: LinearLayout = view.findViewById(R.id.audioRow)
         val audioMeta: LinearLayout = view.findViewById(R.id.audioMeta)
         val audioButtonFrame: View = view.findViewById(R.id.audioButtonFrame)
@@ -656,8 +668,10 @@ class MessageAdapter(
 
     override fun getItemCount(): Int = messages.size
 
-    private fun highlighted(ctx: android.content.Context, raw: String): CharSequence {
-        val styled = Markup.render(resolveMentions(raw, names))
+    private fun highlighted(ctx: android.content.Context, raw: String): CharSequence =
+        searchHighlighted(ctx, Markup.render(resolveMentions(raw, names)))
+
+    private fun searchHighlighted(ctx: android.content.Context, styled: CharSequence): CharSequence {
         val full = styled.toString()
         val q = foldedQuery
         if (q.isEmpty() || q.length > full.length) return styled
@@ -817,10 +831,11 @@ class MessageAdapter(
             R.string.edited.takeIf { msg.edited }, R.string.deleted.takeIf { msg.deleted },
         ).joinToString(" · ") { ctx.getString(it) }
         val timeStr = if (label.isEmpty()) clock else ctx.getString(R.string.label_time, label, clock)
+        val showForwarded = msg.forwarded && !msg.fromMe
         val sticker = msg.msgType == "sticker"
         val overlayTime = (msg.msgType == "image" || msg.msgType == "gif") && msg.text.isEmpty()
         val bareSticker = sticker && msg.text.isEmpty() &&
-            msg.quotedId.isEmpty() && msg.quotedText.isEmpty() &&
+            msg.quotedId.isEmpty() && msg.quotedText.isEmpty() && !showForwarded &&
             !(isGroup && !msg.fromMe)
         holder.time.visibility = if (overlayTime) View.GONE else View.VISIBLE
         holder.imageTime.visibility = if (overlayTime) View.VISIBLE else View.GONE
@@ -861,6 +876,7 @@ class MessageAdapter(
         holder.gifBadge.visibility = if (msg.msgType == "gif") View.VISIBLE else View.GONE
         bindGif(holder, msg)
         if (msg.msgType !in PICTURE_TYPES) ImageLoader.clearAnimating(holder.image)
+        holder.audioTitle.visibility = View.GONE
         holder.audioRow.visibility = View.GONE
         holder.audioMeta.visibility = View.GONE
         holder.fileRow.visibility = View.GONE
@@ -880,6 +896,8 @@ class MessageAdapter(
         holder.bubble.setPadding(padH, padV, padH, padV)
         val capPad = if (msg.msgType in FRAMED_TYPES) (6 * density).toInt() else 0
         holder.text.setPadding(capPad, if (capPad > 0) (2 * density).toInt() else 0, capPad, 0)
+
+        holder.forwardedLabel.visibility = if (showForwarded) View.VISIBLE else View.GONE
 
         if (msg.reactions.isEmpty()) {
             holder.reactionPill.visibility = View.GONE
@@ -934,14 +952,20 @@ class MessageAdapter(
                 if (msg.text.isEmpty()) holder.text.visibility = View.GONE
                 else holder.text.text = highlighted(ctx, msg.text)
             }
-            "audio" -> {
+            in PLAYABLE_TYPES -> {
+                val voice = msg.msgType == "audio"
                 holder.audioRow.visibility = View.VISIBLE
                 holder.audioMeta.visibility = View.VISIBLE
-                holder.text.visibility = View.GONE
-                holder.audioUnplayedDot.visibility = if (msg.played) View.GONE else View.VISIBLE
+                if (msg.fileName.isNotEmpty()) {
+                    holder.audioTitle.visibility = View.VISIBLE
+                    holder.audioTitle.text = searchHighlighted(ctx, msg.fileName)
+                }
+                if (msg.bodyText().isEmpty()) holder.text.visibility = View.GONE
+                else holder.text.text = highlighted(ctx, msg.text)
+                holder.audioUnplayedDot.visibility = if (voice && !msg.played) View.VISIBLE else View.GONE
                 holder.audioRow.minimumWidth = holder.text.maxWidth
                 holder.audioSeek.isEnabled = msg.filePath.isNotEmpty()
-                maybeAutoDownload(msg)
+                if (voice) maybeAutoDownload(msg)
                 applyWaveform(holder, msg)
                 applyAudioState(holder, msg)
             }

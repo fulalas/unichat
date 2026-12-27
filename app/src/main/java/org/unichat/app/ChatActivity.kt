@@ -31,7 +31,6 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         private const val DEEP_IDLE_ROUNDS = 3
         private const val LOCAL_PAGE = 500
         private const val RECORD_WAKE_LOCK_MS = 30 * 60 * 1000L
-        private val FILE_MEDIA_TYPES = FRAMED_TYPES + VIDEO_TYPES + setOf("audio", "document")
         private const val QUOTE_CHARS = 300
         private const val STATE_PICK_VIEW_ONCE = "pickViewOnce"
         private const val MENTION_ROWS = 5
@@ -1015,7 +1014,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         io.execute {
             val matches = msgs.indices.filter { i ->
                 val m = msgs[i]
-                m.msgType != "audio" && Search.contains(m.text, folded)
+                Search.contains(m.bodyText(), folded) || Search.contains(m.fileName, folded)
             }
             runOnUiThread {
                 if (adapter.highlightQuery != q) return@runOnUiThread
@@ -2472,8 +2471,8 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         add(R.string.react) { showReactionPicker(msg) }
         if (msg.fromMe && msg.sendFailed) add(R.string.resend) { retrySend(msg) }
         add(R.string.reply) { startReply(msg) }
-        if (msg.text.isNotEmpty() && msg.msgType != "audio") add(R.string.copy) { copyText(msg.text) }
-        if (msg.msgType in FILE_MEDIA_TYPES) add(R.string.save_to_downloads) { saveToDownloads(msg) }
+        if (msg.bodyText().isNotEmpty()) add(R.string.copy) { copyText(msg.bodyText()) }
+        if (msg.msgType in FILE_TYPES) add(R.string.save_to_downloads) { saveToDownloads(msg) }
         if (msg.msgType in PICTURE_TYPES && Bridge.fileOnDisk(msg)) add(R.string.sticker_save) { saveSticker(msg) }
         if (msg.msgType != "" && msg.msgType != "poll" && !labelOnly) add(R.string.share) { shareMessage(msg) }
         msg.pollData?.let { poll ->
@@ -2528,9 +2527,12 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         val ext = File(msg.filePath).extension.lowercase()
         fun withExt(base: String) =
             if (ext.isEmpty() || base.endsWith(".$ext", ignoreCase = true)) base else "$base.$ext"
-        if (msg.msgType == "document" && msg.text.isNotBlank()) {
-            return withExt(safeDisplayFileName(msg.text))
+        val named = when (msg.msgType) {
+            "document" -> msg.text
+            "music" -> msg.fileName
+            else -> ""
         }
+        if (named.isNotBlank()) return withExt(safeDisplayFileName(named))
         val prefix = when {
             msg.msgType in PICTURE_TYPES -> "IMG"
             msg.msgType in VIDEO_TYPES || msg.msgType == "gif" -> "VID"
@@ -2885,8 +2887,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     }
 
     private fun copySelected(msgs: List<MessageRow>) {
-        val text = msgs.filter { it.text.isNotEmpty() && it.msgType != "audio" }
-            .joinToString("\n") { it.text }
+        val text = msgs.map { it.bodyText() }.filter { it.isNotEmpty() }.joinToString("\n")
         if (text.isNotEmpty()) copyToClipboard("messages", text, R.string.copied)
         else Toast.makeText(this, R.string.nothing_to_copy, Toast.LENGTH_SHORT).show()
     }
@@ -2908,7 +2909,7 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         var stillSending = false
         for (msg in msgs) {
             if (msg.isLabelOnly() || msg.msgType in SYSTEM_TYPES) continue
-            if (msg.msgType in FILE_MEDIA_TYPES && Bridge.stagedFileInUse(msg)) {
+            if (msg.msgType in FILE_TYPES && Bridge.stagedFileInUse(msg)) {
                 stillSending = true
                 continue
             }

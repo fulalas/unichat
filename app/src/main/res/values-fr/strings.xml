@@ -174,6 +174,7 @@
     <string name="undecryptable_label">En attente de ce message</string>
     <string name="unsupported_label">Message non pris en charge</string>
     <string name="document_label">Fichier</string>
+    <string name="audio_label">Audio</string>
     <string name="contact_label">Fiche de contact</string>
     <string name="add_to_contacts">Ajouter le contact</string>
     <string name="message_contact">Message</string>

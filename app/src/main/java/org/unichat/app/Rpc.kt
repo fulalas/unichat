@@ -81,7 +81,7 @@ interface BridgeListener : EventSink {
         chatId: String, msgId: String, senderId: String, text: String, fromMe: Boolean, timeSent: Long,
         isRead: Boolean, msgType: String, fileId: String, fileSize: Long, latitude: Double, longitude: Double,
         isHistory: Boolean, isEdited: Boolean, quotedId: String, quotedText: String, quotedType: String,
-        senderName: String, isForwarded: Boolean,
+        senderName: String, isForwarded: Boolean, fileName: String, durationS: Int,
     ) {}
     fun onMessageDeleted(chatId: String, msgId: String) {}
     fun onMessageDeletedForMe(chatId: String, msgId: String) {}
@@ -124,7 +124,7 @@ interface BridgeListener : EventSink {
 
 object BridgeEvents {
     private val typeOfKind = mapOf(
-        "text" to "", "photo" to "image", "voice" to "audio",
+        "text" to "", "photo" to "image", "voice" to "audio", "audio" to "music",
         "live_location" to "livelocation", "invite" to "groupinvite",
     )
 
@@ -164,6 +164,7 @@ object BridgeEvents {
                     d.optBoolean("history"), d.optBoolean("edited"), d.optString("reply_to_id"),
                     quote?.optString("text").orEmpty(), quote?.optString("kind").orEmpty(),
                     d.optString("sender_name"), d.optBoolean("forwarded"),
+                    media?.optString("file_name").orEmpty(), media?.optInt("duration_s") ?: 0,
                 )
             }
             "messages_deleted" -> for (id in ids) {

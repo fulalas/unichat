@@ -17,7 +17,9 @@ object Prefs {
     private const val KEY_SG_DISCOVERABLE = "sg_discoverable"
     private const val KEY_SG_READ_RECEIPTS = "sg_read_receipts"
     private const val KEY_SG_CONTACTS_RESTORED = "sg_contacts_restored"
-    private const val KEY_WA_GIFS_TYPED = "wa_gifs_typed"
+    const val JOB_WA_GIFS = "wa_gifs_typed"
+    const val JOB_MUSIC = "music_typed"
+    const val JOB_TG_MUSIC = "tg_music_typed"
 
     const val FONT_MIN = 0.8f
     const val FONT_MAX = 1.6f
@@ -136,9 +138,9 @@ object Prefs {
     fun setSgContactsRestored(ctx: Context, done: Boolean) =
         prefs(ctx).edit().putBoolean(KEY_SG_CONTACTS_RESTORED, done).apply()
 
-    fun waGifsTyped(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_WA_GIFS_TYPED, false)
+    fun jobDone(ctx: Context, key: String): Boolean = prefs(ctx).getBoolean(key, false)
 
-    fun setWaGifsTyped(ctx: Context) = prefs(ctx).edit().putBoolean(KEY_WA_GIFS_TYPED, true).apply()
+    fun setJobDone(ctx: Context, key: String) = prefs(ctx).edit().putBoolean(key, true).apply()
 
     fun tgLinked(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_TG_LINKED, false)
 

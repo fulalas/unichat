@@ -54,6 +54,8 @@ data class MessageRow(
     val rowId: Long = 0,
     val poll: String = "",
     val pollVotes: String = "",
+    val fileName: String = "",
+    val duration: Int = 0,
 ) {
     val pollData: Poll? by lazy { if (poll.isEmpty()) null else Poll.parse(poll, pollVotes) }
 }
@@ -71,6 +73,11 @@ fun MessageRow.coordinates(): String =
     if (msgType == "location") "%.6f,%.6f".format(java.util.Locale.US, latitude, longitude) else ""
 
 const val MAP_LINK_PREFIX = "https://maps.google.com/?q="
+
+data class Retype(
+    val chatId: String, val id: String, val text: String? = null,
+    val fileName: String? = null, val duration: Int? = null,
+)
 
 data class SenderInfo(val senderId: String, val fromMe: Boolean, val senderName: String)
 
@@ -100,6 +107,7 @@ fun previewLabel(
             val base = if (emoji) "🎤 $label" else label
             if (detail.isEmpty()) base else "$base ($detail)"
         }
+        "music" -> labeled("🎵", R.string.audio_label)
         "document" -> labeled("📎", R.string.document_label)
         "contact" -> labeled("👤", R.string.contact_label,
             text.lineSequence().firstOrNull().orEmpty())
@@ -114,7 +122,13 @@ val PICTURE_TYPES = setOf("image", "sticker")
 
 val VIDEO_TYPES = setOf("video", "videonote")
 
+val PLAYABLE_TYPES = setOf("audio", "music")
+
+fun MessageRow.bodyText(): String = if (msgType == "audio") "" else text
+
 val FRAMED_TYPES = PICTURE_TYPES + "gif"
+
+val FILE_TYPES = FRAMED_TYPES + VIDEO_TYPES + PLAYABLE_TYPES + "document"
 
 val CAPTION_TYPES = setOf("image", "video", "gif")
 
@@ -217,7 +231,7 @@ fun reactionPreview(
     else ctx.getString(R.string.reacted_to, who, shown, quoted)
 }
 
-class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
+class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 55) {
 
     private val ctx: Context = context.applicationContext
 
@@ -390,6 +404,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
                 "forwarded INTEGER NOT NULL DEFAULT 0," +
                 "latitude REAL NOT NULL DEFAULT 0, longitude REAL NOT NULL DEFAULT 0," +
                 "caption_locked INTEGER NOT NULL DEFAULT 0," +
+                "file_name TEXT NOT NULL DEFAULT '', duration INTEGER NOT NULL DEFAULT 0," +
                 "edit_time INTEGER NOT NULL DEFAULT 0," +
                 "server_id INTEGER NOT NULL DEFAULT 0," +
                 "poll_options TEXT NOT NULL DEFAULT '', poll_multi INTEGER NOT NULL DEFAULT 0," +
@@ -650,6 +665,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
         if (oldVersion < 54) {
             db.execSQL("DELETE FROM waveforms")
         }
+        if (oldVersion < 55) {
+            db.addColumnIfMissing("messages", "file_name", "TEXT NOT NULL DEFAULT ''")
+            db.addColumnIfMissing("messages", "duration", "INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     private fun SQLiteDatabase.migrateAlbumSeparator() {
@@ -825,8 +844,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
             "(excluded.edited=1 AND excluded.edit_time<edit_time)"
         val fillFromOriginal = "msg_type IN ('$UNDECRYPTABLE_TYPE','$UNSUPPORTED_TYPE') OR $fromOriginal"
         writableDatabase.execSQL(
-            "INSERT INTO messages(chat_id, id, sender_id, text, from_me, time_sent, is_read, msg_type, file_id, file_size, edited, edit_time, quoted_id, quoted_text, quoted_type, sender_name, forwarded, latitude, longitude) " +
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) " +
+            "INSERT INTO messages(chat_id, id, sender_id, text, from_me, time_sent, is_read, msg_type, file_id, file_size, edited, edit_time, quoted_id, quoted_text, quoted_type, sender_name, forwarded, latitude, longitude, file_name, duration) " +
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) " +
                 "ON CONFLICT(chat_id, id) DO UPDATE SET " +
                 "text=CASE WHEN $keepText THEN text ELSE excluded.text END," +
                 "edit_time=CASE WHEN excluded.edited=1 AND excluded.edit_time>=edit_time " +
@@ -844,12 +863,14 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
                 "file_id=CASE WHEN excluded.file_id!='' THEN excluded.file_id ELSE file_id END," +
                 "file_size=CASE WHEN excluded.file_size>0 THEN excluded.file_size ELSE file_size END," +
                 "latitude=CASE WHEN excluded.latitude!=0 THEN excluded.latitude ELSE latitude END," +
-                "longitude=CASE WHEN excluded.longitude!=0 THEN excluded.longitude ELSE longitude END",
+                "longitude=CASE WHEN excluded.longitude!=0 THEN excluded.longitude ELSE longitude END," +
+                "file_name=CASE WHEN excluded.file_name!='' THEN excluded.file_name ELSE file_name END," +
+                "duration=CASE WHEN excluded.duration>0 THEN excluded.duration ELSE duration END",
             arrayOf<Any?>(
                 m.chatId, m.id, m.senderId, m.text, if (m.fromMe) 1 else 0, m.timeSent,
                 if (m.isRead) 1 else 0, m.msgType, m.fileId, m.fileSize, if (m.edited) 1 else 0,
                 m.editTime, m.quotedId, m.quotedText, m.quotedType, m.senderName,
-                if (m.forwarded) 1 else 0, m.latitude, m.longitude
+                if (m.forwarded) 1 else 0, m.latitude, m.longitude, m.fileName, m.duration
             )
         )
     }
@@ -1295,11 +1316,28 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
         null,
     ) { Triple(it.getString(0), it.getString(1), it.getString(2)) }
 
-    fun setMsgTypes(rows: List<Pair<String, String>>, msgType: String) {
+    fun storedAudio(): List<Triple<String, String, String>> = queryList(
+        "SELECT chat_id, id, file_id FROM messages WHERE msg_type='audio' " +
+            "AND (file_id LIKE 'aud:%' OR file_id LIKE 'sg:%')",
+        null,
+    ) { Triple(it.getString(0), it.getString(1), it.getString(2)) }
+
+    fun tgDocumentIds(): List<Pair<String, String>> = queryList(
+        "SELECT chat_id, id FROM messages WHERE msg_type='document' AND chat_id LIKE ?",
+        arrayOf(Tg.PREFIX + "%"),
+    ) { it.getString(0) to it.getString(1) }
+
+    fun setMsgTypes(rows: List<Retype>, msgType: String) {
         val db = writableDatabase
         db.beginTransaction()
         try {
-            for ((chatId, msgId) in rows) setMsgType(chatId, msgId, msgType)
+            for (r in rows) {
+                db.execSQL(
+                    "UPDATE messages SET msg_type=?, text=COALESCE(?, text), file_name=COALESCE(?, file_name), " +
+                        "duration=COALESCE(?, duration) WHERE chat_id=? AND id=? AND msg_type!=?",
+                    arrayOf<Any?>(msgType, r.text, r.fileName, r.duration, r.chatId, r.id, msgType)
+                )
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -1474,7 +1512,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
             "SELECT c.id," +
                 "COALESCE(NULLIF(c.name,''), NULLIF(ct.name,''), c.id) AS display_name," +
                 "COALESCE(lm.msg_type,'') AS last_type," +
-                "COALESCE(lm.text,'') AS last_text," +
+                "COALESCE(CASE WHEN lm.msg_type='music' AND lm.text='' THEN lm.file_name ELSE lm.text END,'') AS last_text," +
                 "lr.emoji AS last_reaction," +
                 "c.last_time," +
                 "(SELECT COUNT(*) FROM messages WHERE chat_id=c.id AND from_me=0 AND is_read=0) AS unread," +
@@ -1587,7 +1625,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
             "$src.poll_options END AS poll," +
             "CASE WHEN $src.msg_type='poll' THEN (SELECT GROUP_CONCAT(" +
             "pv.voter_id || char(2) || pv.choices, char(3)) FROM poll_votes pv " +
-            "WHERE pv.chat_id=$src.chat_id AND pv.msg_id=$src.id) END AS poll_votes "
+            "WHERE pv.chat_id=$src.chat_id AND pv.msg_id=$src.id) END AS poll_votes, file_name, duration "
 
     private fun fullMessage(chatId: String, it: Cursor) = MessageRow(
         rowId = it.getLong(0),
@@ -1609,6 +1647,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
         reactions = it.getString(26) ?: "",
         poll = it.getString(27) ?: "",
         pollVotes = it.getString(28) ?: "",
+        fileName = it.getString(29), duration = it.getInt(30),
     )
 
     fun setServerId(chatId: String, msgId: String, serverId: Long) = writableDatabase.execSQL(
@@ -1824,7 +1863,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 54) {
 
     fun nextAudioMessage(chatId: String, afterMsgId: String): MessageRow? {
         val after = queryFirst(
-            "SELECT time_sent, rowid FROM messages WHERE chat_id=? AND id=?",
+            "SELECT time_sent, rowid FROM messages WHERE chat_id=? AND id=? AND msg_type='audio'",
             arrayOf(chatId, afterMsgId)
         ) { Pair(it.getLong(0), it.getLong(1)) } ?: return null
         return queryFirst(
