@@ -2456,8 +2456,9 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         }
         val labelOnly = msg.isLabelOnly()
 
-        add(R.string.reply) { startReply(msg) }
         add(R.string.react) { showReactionPicker(msg) }
+        if (msg.fromMe && msg.sendFailed) add(R.string.resend) { retrySend(msg) }
+        add(R.string.reply) { startReply(msg) }
         if (msg.text.isNotEmpty() && msg.msgType != "audio") add(R.string.copy) { copyText(msg.text) }
         if (msg.msgType in FILE_MEDIA_TYPES) add(R.string.save_to_downloads) { saveToDownloads(msg) }
         if (msg.msgType in PICTURE_TYPES && Bridge.fileOnDisk(msg)) add(R.string.sticker_save) { saveSticker(msg) }
