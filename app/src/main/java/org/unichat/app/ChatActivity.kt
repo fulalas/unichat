@@ -2386,28 +2386,23 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         }
     }
 
-    private fun openSenderInfo(msg: MessageRow) {
-        val senderId = msg.senderId
+    private fun withResolvedSender(senderId: String, open: (String) -> Unit) {
         if (senderId.isEmpty() || senderId == Bridge.selfIdOf(chatId)) return
         Io.lookup.execute {
             val target = Bridge.resolveChatId(senderId)
-            runOnUiThread {
-                if (isFinishing) return@runOnUiThread
-                startActivity(
-                    Intent(this, ContactInfoActivity::class.java)
-                        .putExtra("chatId", target)
-                        .putExtra("chatName", msg.senderName)
-                        .putExtra("fromSender", true)
-                )
-            }
+            runOnUiThread { if (!isFinishing) open(target) }
         }
     }
 
-    private fun openContactInfo() {
+    private fun openSenderInfo(msg: MessageRow) =
+        withResolvedSender(msg.senderId) { openContactInfo(it, msg.senderName, fromSender = true) }
+
+    private fun openContactInfo(id: String = chatId, name: String = chatDisplayName, fromSender: Boolean = false) {
         startActivity(
             Intent(this, ContactInfoActivity::class.java)
-                .putExtra("chatId", chatId)
-                .putExtra("chatName", chatDisplayName)
+                .putExtra("chatId", id)
+                .putExtra("chatName", name)
+                .putExtra("fromSender", fromSender)
         )
     }
 
@@ -2573,12 +2568,8 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     }
 
     private fun openReactorChat(senderId: String, name: String) {
-        if (senderId.isEmpty() || senderId == chatId || isCountReactor(senderId)) return
-        if (senderId == Bridge.selfIdOf(chatId)) return
-        Io.lookup.execute {
-            val target = Bridge.resolveChatId(senderId)
-            runOnUiThread { if (!isFinishing) openChatScreen(target, name) }
-        }
+        if (senderId == chatId || isCountReactor(senderId)) return
+        withResolvedSender(senderId) { openChatScreen(it, name) }
     }
 
     private fun showReactionPicker(msg: MessageRow) {
