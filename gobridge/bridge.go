@@ -67,6 +67,7 @@ type eventListener interface {
 	OnMessageRead(chatId string, msgId string)
 	OnMessagePlayed(chatId string, msgId string)
 	OnChatReadSelf(chatId string, msgId string)
+	OnMessageRef(chatId string, msgIds []string, senderId string, reason string)
 	OnMessageSendFailed(chatId string, msgId string)
 	OnMute(chatId string, muted bool)
 	OnArchive(chatId string, archived bool)
@@ -297,7 +298,7 @@ func Init(dataDir string, sink EventSink) int {
 	ctx := context.TODO()
 	dbLog := &bridgeLogger{c: c, mod: "db"}
 	sessionPath := dataDir + "/session.db"
-	sqlAddress := fmt.Sprintf("file:%s?_foreign_keys=on", sessionPath)
+	sqlAddress := fmt.Sprintf("file:%s?_foreign_keys=on&_txlock=immediate", sessionPath)
 	container, err := sqlstore.New(ctx, "sqlite3", sqlAddress, dbLog)
 	if err != nil {
 		c.log(LogError, fmt.Sprintf("sqlite error %v", err))
@@ -345,6 +346,8 @@ func newDeviceClient(connId int, c *conn, deviceStore *store.Device) *whatsmeow.
 	client := whatsmeow.NewClient(deviceStore, clientLog)
 	if client != nil {
 		client.AutomaticMessageRerequestFromPhone = true
+		client.SynchronousAck = true
+		client.EnableDecryptedEventBuffer = true
 		client.ManualHistorySyncDownload = true
 		client.DisableManualHistorySyncReceipt = true
 		client.AddEventHandler(func(evt interface{}) { handleEvent(connId, c, evt) })
@@ -1112,7 +1115,7 @@ func forwardMediaMessage(fileId string, caption string) (*waE2E.Message, string)
 		t.Caption = text
 		return &waE2E.Message{VideoMessage: t}, ext
 	case *waE2E.AudioMessage:
-		return &waE2E.Message{AudioMessage: t}, ".ogg"
+		return &waE2E.Message{AudioMessage: t}, extFromMime(t.GetMimetype(), ".ogg")
 	case *waE2E.DocumentMessage:
 		return &waE2E.Message{DocumentMessage: t}, extFromFileName(t.GetFileName(), ".bin")
 	case *waE2E.StickerMessage:
@@ -1315,11 +1318,13 @@ func sendDocumentMessage(connId int, chatId string, msgId string, filePath strin
 				FileLength:    proto.Uint64(uploaded.FileLength),
 				FileName:      proto.String(fileName),
 			}
+			documentMessage.ContextInfo = buildQuoteContext(quotedId, quotedText, quotedSender)
+			out := &waE2E.Message{DocumentMessage: &documentMessage}
 			if caption != "" {
 				documentMessage.Caption = proto.String(caption)
+				out = &waE2E.Message{DocumentWithCaptionMessage: &waE2E.FutureProofMessage{Message: out}}
 			}
-			documentMessage.ContextInfo = buildQuoteContext(quotedId, quotedText, quotedSender)
-			return &waE2E.Message{DocumentMessage: &documentMessage}, extFromFileName(fileName, ".bin")
+			return out, extFromFileName(fileName, ".bin")
 		})
 }
 
@@ -1416,7 +1421,7 @@ func downloadFile(connId int, chatId string, msgId string, fileId string, fromMe
 		ext = extFromMime(m.GetMimetype(), ".webp")
 	case *waE2E.AudioMessage:
 		setDirectPath = func(p string) { m.DirectPath = proto.String(p) }
-		ext = ".ogg"
+		ext = extFromMime(m.GetMimetype(), ".ogg")
 	case *waE2E.VideoMessage:
 		setDirectPath = func(p string) { m.DirectPath = proto.String(p) }
 		ext = extFromMime(m.GetMimetype(), ".mp4")
@@ -1597,7 +1602,8 @@ func extFromFileName(name string, fallback string) string {
 }
 
 func extFromMime(mimeType string, fallback string) string {
-	switch mimeType {
+	mimeType, _, _ = strings.Cut(mimeType, ";")
+	switch strings.TrimSpace(mimeType) {
 	case "image/png":
 		return ".png"
 	case "image/webp":
@@ -1610,6 +1616,20 @@ func extFromMime(mimeType string, fallback string) string {
 		return ".mp4"
 	case "video/3gpp":
 		return ".3gp"
+	case "audio/ogg", "audio/opus":
+		return ".ogg"
+	case "audio/mpeg", "audio/mp3":
+		return ".mp3"
+	case "audio/mp4", "audio/m4a", "audio/x-m4a":
+		return ".m4a"
+	case "audio/aac":
+		return ".aac"
+	case "audio/amr":
+		return ".amr"
+	case "audio/wav", "audio/x-wav":
+		return ".wav"
+	case "audio/flac":
+		return ".flac"
 	}
 	return fallback
 }
@@ -2870,6 +2890,7 @@ func handleReceipt(c *conn, receipt *events.Receipt) {
 	switch receipt.Type {
 	case events.ReceiptTypeReadSelf:
 		c.listener.OnChatReadSelf(chatId, "")
+		emitReceiptRefs(c, chatId, receipt, "read")
 	case events.ReceiptTypeRead:
 		for _, msgId := range receipt.MessageIDs {
 			c.listener.OnMessageRead(chatId, msgId)
@@ -2878,7 +2899,47 @@ func handleReceipt(c *conn, receipt *events.Receipt) {
 		for _, msgId := range receipt.MessageIDs {
 			c.listener.OnMessagePlayed(chatId, msgId)
 		}
+		if receipt.Type == types.ReceiptTypePlayedSelf {
+			emitReceiptRefs(c, chatId, receipt, "played")
+		}
 	}
+}
+
+func emitReceiptRefs(c *conn, chatId string, receipt *events.Receipt, reason string) {
+	if receipt.Chat.Server == types.NewsletterServer || isStatusBroadcast(receipt.Chat) {
+		return
+	}
+	sender := receipt.MessageSender
+	if sender.IsEmpty() {
+		if receipt.Chat.Server == types.GroupServer {
+			return
+		}
+		sender = receipt.Chat
+	}
+	c.listener.OnMessageRef(chatId, receipt.MessageIDs, getUserId(c.getClient(), &receipt.Chat, &sender), reason)
+}
+
+func reactionTargetSender(c *conn, info types.MessageInfo, key *waCommon.MessageKey) string {
+	client := c.getClient()
+	if key.GetFromMe() {
+		return getUserId(client, &info.Chat, &info.Sender)
+	}
+	if part := key.GetParticipant(); part != "" {
+		if jid, err := types.ParseJID(part); err == nil {
+			return getUserId(client, &info.Chat, &jid)
+		}
+		return ""
+	}
+	if info.Chat.Server == types.GroupServer {
+		return ""
+	}
+	if info.IsFromMe {
+		return getChatId(client, &info.Chat, nil)
+	}
+	if client.Store.ID != nil {
+		return strFromJid(*client.Store.ID)
+	}
+	return ""
 }
 
 func historyPage(msgs []*waHistorySync.HistorySyncMsg) (size int, oldestId string, oldestTime int64, oldestFromMe bool) {
@@ -3124,6 +3185,11 @@ func handleMessageFull(c *conn, messageInfo types.MessageInfo, msg *waE2E.Messag
 			chatId := getChatId(c.getClient(), &messageInfo.Chat, &messageInfo.Sender)
 			senderId := reactionUserId(c, messageInfo.Sender)
 			c.listener.OnReaction(chatId, key.GetID(), senderId, r.GetText(), messageInfo.Timestamp.Unix())
+			if !isHistory && !ownSend && r.GetText() != "" {
+				if target := reactionTargetSender(c, messageInfo, key); target != "" {
+					c.listener.OnMessageRef(chatId, []string{key.GetID()}, target, "reaction")
+				}
+			}
 		}
 		return
 	}
@@ -3170,6 +3236,11 @@ func handleMessageFull(c *conn, messageInfo types.MessageInfo, msg *waE2E.Messag
 	if len(content.pollOptions) > 0 {
 		c.listener.OnPoll(chatId, messageInfo.ID, content.pollOptions, content.pollMulti)
 	}
+	if !isHistory && !ownSend && content.quotedId != "" && content.quotedSender != "" {
+		if jid, err := types.ParseJID(content.quotedSender); err == nil {
+			c.listener.OnMessageRef(chatId, []string{content.quotedId}, getUserId(c.getClient(), &messageInfo.Chat, &jid), "reply")
+		}
+	}
 	if len(content.thumb) > 0 {
 		c.listener.OnThumbnail(chatId, messageInfo.ID, content.thumb)
 	}
@@ -3209,6 +3280,7 @@ func viewOnceContent(content msgContent) msgContent {
 		quotedId:   content.quotedId,
 		quotedText: content.quotedText,
 		quotedType: content.quotedType,
+		quotedSender: content.quotedSender,
 		forwarded:  content.forwarded,
 	}
 }
@@ -3240,6 +3312,7 @@ type msgContent struct {
 	quotedId   string
 	quotedText string
 	quotedType string
+	quotedSender string
 	forwarded  bool
 	latitude   float64
 	longitude  float64
@@ -3420,12 +3493,16 @@ func contactNumbers(numbers []string) []string {
 
 func fromContext(ci *waE2E.ContextInfo) msgContent {
 	id, text, msgType := extractQuote(ci)
-	return msgContent{
+	m := msgContent{
 		quotedId:   id,
 		quotedText: text,
 		quotedType: msgType,
 		forwarded:  ci.GetIsForwarded(),
 	}
+	if id != "" && ci.GetRemoteJID() == "" {
+		m.quotedSender = ci.GetParticipant()
+	}
+	return m
 }
 
 const viewOnceType = "viewonce"
@@ -3435,6 +3512,9 @@ const undecryptableType = "undecryptable"
 func getMessageContent(msg *waE2E.Message, ownSend bool) (msgContent, bool) {
 	if msg == nil {
 		return msgContent{}, false
+	}
+	if inner := msg.GetDocumentWithCaptionMessage().GetMessage(); inner != nil {
+		msg = inner
 	}
 	if text := msg.GetConversation(); len(text) > 0 {
 		return msgContent{text: text}, true

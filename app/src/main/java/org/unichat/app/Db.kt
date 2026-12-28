@@ -1394,13 +1394,14 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 55) {
             execSQL(
                 "REPLACE INTO messages(chat_id, id, sender_id, text, from_me, time_sent, is_read, " +
                     "msg_type, file_id, file_path, file_status, file_size, quoted_id, quoted_text, quoted_type, " +
-                    "latitude, longitude, send_pending, time_pinned, poll_options, poll_multi) " +
-                    "VALUES(?,?,?,?,1,?,0,?,'',?,?,?,?,?,?,?,?,1,1,?,?)",
+                    "latitude, longitude, send_pending, time_pinned, poll_options, poll_multi, file_name, duration) " +
+                    "VALUES(?,?,?,?,1,?,0,?,'',?,?,?,?,?,?,?,?,1,1,?,?,?,?)",
                 arrayOf<Any?>(
                     m.chatId, m.id, m.senderId, m.text, m.timeSent, m.msgType, m.filePath,
                     m.fileStatus, m.fileSize, m.quotedId, m.quotedText, m.quotedType,
                     m.latitude, m.longitude,
                     poll?.options?.joinToString(Poll.SEP).orEmpty(), if (poll?.multi == true) 1 else 0,
+                    m.fileName, m.duration,
                 )
             )
         }
@@ -1982,6 +1983,17 @@ class Db(context: Context) : SQLiteOpenHelper(context, "unichat.db", null, 55) {
     fun waveform(chatId: String, msgId: String): ByteArray? = queryFirst(
         "SELECT bars FROM waveforms WHERE chat_id=? AND msg_id=?", arrayOf(chatId, msgId)
     ) { it.getBlob(0) }
+
+    fun storedType(chatId: String, msgId: String): String? = queryFirst(
+        "SELECT msg_type FROM messages WHERE chat_id=? AND id=? LIMIT 1", arrayOf(chatId, msgId)
+    ) { it.getString(0) }
+
+    fun storedIds(chatId: String, ids: List<String>): Set<String> = ids.chunked(900).flatMapTo(HashSet()) { part ->
+        queryList(
+            "SELECT id FROM messages WHERE chat_id=? AND id IN (${part.joinToString(",") { "?" }})",
+            arrayOf(chatId) + part
+        ) { it.getString(0) }
+    }
 
     fun hasMessage(chatId: String, msgId: String): Boolean = queryFirst(
         "SELECT 1 FROM messages WHERE chat_id=? AND id=? LIMIT 1", arrayOf(chatId, msgId)

@@ -97,6 +97,7 @@ interface BridgeListener : EventSink {
     fun onMessageRead(chatId: String, msgId: String) {}
     fun onMessagePlayed(chatId: String, msgId: String) {}
     fun onChatReadSelf(chatId: String, msgId: String) {}
+    fun onMessageRef(chatId: String, msgIds: List<String>, senderId: String, reason: String) {}
     fun onMessageSendFailed(chatId: String, msgId: String) {}
     fun onMute(chatId: String, muted: Boolean) {}
     fun onArchive(chatId: String, archived: Boolean) {}
@@ -195,6 +196,7 @@ object BridgeEvents {
             "delivery" -> for (id in ids) l.onMessageRead(chat, id)
             "played" -> for (id in ids) l.onMessagePlayed(chat, id)
             "read_self" -> l.onChatReadSelf(chat, msg)
+            "message_ref" -> l.onMessageRef(chat, ids, d.optString("sender_id"), d.optString("reason"))
             "send_failed" -> l.onMessageSendFailed(chat, msg)
             "chat_flag" -> {
                 if (d.has("muted")) l.onMute(chat, d.optBoolean("muted"))

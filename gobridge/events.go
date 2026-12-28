@@ -144,6 +144,9 @@ func (j jsonEvents) OnMessagePlayed(chatId, msgId string) {
 func (j jsonEvents) OnChatReadSelf(chatId, msgId string) {
 	j.emit("read_self", obj{"chat_id": chatId, "message_id": msgId})
 }
+func (j jsonEvents) OnMessageRef(chatId string, msgIds []string, senderId, reason string) {
+	j.emit("message_ref", obj{"chat_id": chatId, "message_ids": msgIds, "sender_id": senderId, "reason": reason})
+}
 func (j jsonEvents) OnMessageSendFailed(chatId, msgId string) {
 	j.emit("send_failed", obj{"chat_id": chatId, "message_id": msgId})
 }

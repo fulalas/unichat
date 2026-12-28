@@ -73,6 +73,7 @@ object Bridge : BridgeListener {
     const val HISTORY_TIMEOUT_MS = 30_000L
     private const val INITIAL_HISTORY_MIN = 60
     private const val REFETCH_BATCH = 50
+    private const val RESEND_GAP_DELAY_MS = 3_000L
 
     private data class ChatStateInfo(val state: String, val actorName: String, val actorCount: Int)
     private val chatStates = ConcurrentHashMap<String, ChatStateInfo>()
@@ -1118,7 +1119,7 @@ object Bridge : BridgeListener {
         chatId: String, msgId: String, text: String, msgType: String = "",
         filePath: String = "", quoted: MessageRow? = null,
         latitude: Double = 0.0, longitude: Double = 0.0, armWatchdog: Boolean = true,
-        poll: Poll? = null,
+        poll: Poll? = null, fileName: String = "", duration: Int = 0,
     ): MessageRow {
         val row = MessageRow(
             id = msgId, chatId = chatId, senderId = selfIdOf(chatId), text = text,
@@ -1129,6 +1130,7 @@ object Bridge : BridgeListener {
             quotedId = quoted?.id ?: "", quotedText = quoted?.let { quotedPreview(it) } ?: "",
             quotedType = quoted?.msgType ?: "",
             latitude = latitude, longitude = longitude, sendPending = true,
+            fileName = fileName, duration = duration,
         )
         db.stageOutgoing(row, poll)
         db.bumpChat(chatId, row.timeSent)
@@ -1938,6 +1940,7 @@ object Bridge : BridgeListener {
                 staged.add(m to stage(
                     target, mintId(target), m.text, m.msgType, m.filePath,
                     latitude = m.latitude, longitude = m.longitude, armWatchdog = false, poll = m.pollData,
+                    fileName = m.fileName, duration = m.duration,
                 ))
             }
         }
@@ -2943,13 +2946,15 @@ object Bridge : BridgeListener {
 
     private val resendPending: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    private fun requestResend(chatId: String, keys: List<Pair<String, String>>): Boolean {
+    private fun requestResend(
+        chatId: String, keys: List<Pair<String, String>>, pending: MutableSet<String> = resendPending,
+    ): Boolean {
         if (keys.isEmpty()) return false
         val ids = keys.map { it.first }
-        resendPending.addAll(ids)
+        pending.addAll(ids)
         val refs = keys.map { (msgId, senderId) -> Rpc.ref(msgId, senderId) }
         if (waOk("refetch", "chat_id" to chatId, "messages" to refs)) return true
-        resendPending.removeAll(ids.toSet())
+        pending.removeAll(ids.toSet())
         return false
     }
 
@@ -2962,6 +2967,24 @@ object Bridge : BridgeListener {
         }
     }
 
+    private val missingPlayed = ConcurrentHashMap<String, Boolean>()
+    private val missingAsked: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    @Volatile private var lastDropped = ""
+
+    override fun onMessageRef(chatId: String, msgIds: List<String>, senderId: String, reason: String) = executor.execute {
+        if (wiping || senderId.isEmpty() || isNewsletterId(chatId)) return@execute
+        val seen = reason == "read" || reason == "played"
+        val canAsk = state == "connected" && syncProgress !in 0..99 &&
+            historyInFlight?.chatId != chatId && gapRun?.chatId != chatId && chatId !in gapQueue
+        val candidates = msgIds.filter { it.isNotEmpty() && (seen || it !in missingAsked) }
+        if (candidates.isEmpty() || (!seen && !canAsk)) return@execute
+        val missing = candidates - db.storedIds(chatId, candidates)
+        if (reason == "played") missing.forEach { missingPlayed[it] = true }
+        else if (reason == "read") missing.forEach { missingPlayed.putIfAbsent(it, false) }
+        if (!canAsk) return@execute
+        requestResend(chatId, missing.filter { it !in missingAsked }.map { it to senderId }, missingAsked)
+    }
+
     override fun onMessage(
         chatId: String, msgId: String, senderId: String, text: String,
         fromMe: Boolean, timeSent: Long, isRead: Boolean, msgType: String, fileId: String,
@@ -2970,11 +2993,25 @@ object Bridge : BridgeListener {
         quotedType: String, senderName: String, isForwarded: Boolean, fileName: String, durationS: Int,
     ) {
         if (wiping) return
+        val baseId = baseMessageId(msgId)
+        if (baseId != msgId) {
+            if (baseId == lastDropped) return
+        } else lastDropped = ""
         val isResend = resendPending.remove(msgId)
+        var newestBefore = 0L
+        if (msgId in missingAsked && !db.hasMessage(chatId, msgId)) {
+            val oldest = db.oldestMessage(chatId)?.timeSent
+            if (oldest != null && timeSent < oldest) {
+                lastDropped = msgId
+                return
+            }
+            newestBefore = db.newestTime(chatId)
+        }
+        val played = missingPlayed[baseId]
         val gapFloor = if (!isHistory && !isNewsletterId(chatId)) db.behindFloor(chatId) else null
         ingestMessage(
             MessageRow(
-                msgId, chatId, senderId, text, fromMe, timeSent, isRead, msgType, fileId,
+                msgId, chatId, senderId, text, fromMe, timeSent, isRead || played != null, msgType, fileId,
                 fileSize = fileSize,
                 edited = isEdited, editTime = if (isEdited) timeSent else 0,
                 quotedId = quotedId, quotedText = quotedText,
@@ -2982,12 +3019,24 @@ object Bridge : BridgeListener {
                 forwarded = isForwarded, latitude = latitude, longitude = longitude,
                 fileName = fileName, duration = durationS,
             ),
-            notify = !isHistory && !isResend && msgType != UNDECRYPTABLE_TYPE && albumParentId(msgId) == null,
+            notify = !isHistory && !isResend && msgType != UNDECRYPTABLE_TYPE && albumParentId(msgId) == null &&
+                db.storedType(chatId, msgId).let { it == null || it == UNDECRYPTABLE_TYPE },
             fetchMedia = !isHistory,
         )
+        if (played == true) onMessagePlayed(chatId, msgId)
         if (gapFloor != null) executor.execute {
             openGap(chatId, Db.MsgRef(msgId, senderId, fromMe, timeSent), gapFloor)
             driveGap()
+        }
+        if (newestBefore > 0 && timeSent > newestBefore) {
+            val anchor = Db.MsgRef(msgId, senderId, fromMe, timeSent)
+            main.postDelayed({
+                executor.execute {
+                    if (wiping) return@execute
+                    openGap(chatId, anchor, newestBefore)
+                    driveGap()
+                }
+            }, RESEND_GAP_DELAY_MS)
         }
     }
 

@@ -1562,7 +1562,7 @@ func sgAttachmentKind(mime string, flags uint32) string {
 }
 
 func sgLabel(kind, caption, fileName string) string {
-	if caption == "" && kind == "document" {
+	if kind == "document" && fileName != "" {
 		return fileName
 	}
 	return caption

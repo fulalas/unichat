@@ -122,11 +122,14 @@ private const val UNREAD_REACTION_PAGE = 100
     fun musicRows(chatId: String, ids: List<String>): List<Retype>? {
         val numeric = ids.mapNotNull { it.toLongOrNull() }
         if (numeric.isEmpty()) return emptyList()
+        val chat = reply(JSONObject().put("@type", "getChat").put("chat_id", chatIdOf(chatId)), 15_000)
+            ?: return null
+        if (chat.optString("@type") == "error") return if (chat.optInt("code") == 400) emptyList() else null
         val res = reply(
             JSONObject().put("@type", "getMessages").put("chat_id", chatIdOf(chatId))
                 .put("message_ids", JSONArray(numeric)), 15_000
         ) ?: return null
-        if (res.optString("@type") == "error" && res.optInt("code") != 400) return null
+        if (res.optString("@type") == "error") return null
         val msgs = res.optJSONArray("messages") ?: return emptyList()
         return (0 until msgs.length())
             .mapNotNull { i -> msgs.optJSONObject(i)?.let(::parseMessageSafe) }

@@ -192,10 +192,8 @@
     <string name="forwarded">↪ Переслано</string>
     <string name="download_failed">Не вдалося завантажити</string>
     <string name="image_show_failed">Не вдалося показати це зображення</string>
-    <string name="react">Реакція</string>
     <string name="reacted_to">%1$s поставив(ла) %2$s на \"%3$s\"</string>
     <string name="reacted_to_noname">Реакція %1$s на \"%2$s\"</string>
-    <string name="remove_reaction">Прибрати реакцію</string>
     <string name="attach_file">Файл</string>
     <string name="attach_location">Поточна геопозиція</string>
     <string name="attach_contact">Контакт</string>

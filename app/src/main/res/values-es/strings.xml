@@ -192,10 +192,8 @@
     <string name="forwarded">↪ Reenviado</string>
     <string name="download_failed">Falló la descarga</string>
     <string name="image_show_failed">No se pudo mostrar esta imagen</string>
-    <string name="react">Reaccionar</string>
     <string name="reacted_to">%1$s reaccionó %2$s a \"%3$s\"</string>
     <string name="reacted_to_noname">Reaccionó %1$s a \"%2$s\"</string>
-    <string name="remove_reaction">Quitar reacción</string>
     <string name="attach_file">Archivo</string>
     <string name="attach_location">Ubicación actual</string>
     <string name="attach_contact">Contacto</string>

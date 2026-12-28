@@ -2450,11 +2450,11 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         actions: List<Pair<String, () -> Unit>>,
         titleRes: Int? = null,
         cancellable: Boolean = false,
+        customTitle: android.view.View? = null,
         onChosen: () -> Unit = {},
-    ) {
-        actionsDialog(actions, titleRes?.let { getString(it) }, cancellable = cancellable, onChosen = onChosen)
-            .show().tracked()
-    }
+    ): AlertDialog = actionsDialog(
+        actions, titleRes?.let { getString(it) }, customTitle, cancellable = cancellable, onChosen = onChosen,
+    ).show().tracked()
 
     private fun showMessageActions(msg: MessageRow) {
         val actions = ArrayList<Pair<String, () -> Unit>>()
@@ -2468,7 +2468,6 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         }
         val labelOnly = msg.isLabelOnly()
 
-        add(R.string.react) { showReactionPicker(msg) }
         if (msg.fromMe && msg.sendFailed) add(R.string.resend) { retrySend(msg) }
         add(R.string.reply) { startReply(msg) }
         if (msg.bodyText().isNotEmpty()) add(R.string.copy) { copyText(msg.bodyText()) }
@@ -2496,7 +2495,8 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         }
         add(R.string.delete_for_me) { confirmDelete(listOf(msg), everyone = false) }
 
-        showActionDialog(actions)
+        var dialog: AlertDialog? = null
+        dialog = showActionDialog(actions, customTitle = reactionBar(msg) { dialog?.dismiss() })
     }
 
     private fun saveToDownloads(msg: MessageRow) {
@@ -2574,37 +2574,42 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         withResolvedSender(senderId) { openChatScreen(it, name) }
     }
 
-    private fun showReactionPicker(msg: MessageRow) {
-        io.execute {
-            val choices = Bridge.reactionChoices(msg)
-            runOnUiThread { if (!isFinishing) showReactionPicker(msg, choices) }
-        }
-    }
-
-    private fun showReactionPicker(msg: MessageRow, choices: List<String>) {
+    private fun reactionBar(msg: MessageRow, close: () -> Unit): android.view.View {
+        val pad = (8 * resources.displayMetrics.density).toInt()
         val row = android.widget.LinearLayout(this)
         row.orientation = android.widget.LinearLayout.HORIZONTAL
         row.gravity = android.view.Gravity.CENTER
-        val pad = (14 * resources.displayMetrics.density).toInt()
-        row.setPadding(pad, pad, pad, pad)
-        var dialog: AlertDialog? = null
-        for (emoji in choices) {
-            val tv = android.widget.TextView(this)
-            tv.text = emoji
-            tv.textSize = 30f
-            tv.setPadding(pad / 2, 0, pad / 2, 0)
-            tv.setOnClickListener {
-                Bridge.sendReaction(msg, emoji)
-                dialog?.dismiss()
-            }
-            row.addView(tv)
-        }
+        row.setPadding(pad, pad * 2, pad, pad)
         val scroller = android.widget.HorizontalScrollView(this)
+        scroller.isFillViewport = true
+        scroller.isHorizontalScrollBarEnabled = false
         scroller.addView(row)
-        dialog = showDialog {
-            setView(scroller)
-            setNeutralButton(R.string.remove_reaction) { _, _ -> Bridge.sendReaction(msg, "") }
+        io.execute {
+            val self = Bridge.selfIdOf(msg.chatId)
+            val mine = Bridge.reactionsOf(msg).firstOrNull { it.first == self }?.second
+            val choices = Bridge.reactionChoices(msg).let { if (mine == null || mine in it) it else listOf(mine) + it }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                for (emoji in choices) {
+                    val tv = android.widget.TextView(this)
+                    tv.text = emoji
+                    tv.textSize = 26f
+                    tv.setPadding(pad, pad / 2, pad, pad / 2)
+                    if (emoji == mine) {
+                        tv.background = android.graphics.drawable.GradientDrawable().apply {
+                            cornerRadius = pad * 3f
+                            setColor(0x40808080)
+                        }
+                    }
+                    tv.setOnClickListener {
+                        Bridge.sendReaction(msg, if (emoji == mine) "" else emoji)
+                        close()
+                    }
+                    row.addView(tv)
+                }
+            }
         }
+        return scroller
     }
 
     private fun restoreReply() {

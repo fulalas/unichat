@@ -192,10 +192,8 @@
     <string name="forwarded">↪ İletildi</string>
     <string name="download_failed">İndirme başarısız</string>
     <string name="image_show_failed">Bu resim gösterilemedi</string>
-    <string name="react">Tepki ver</string>
     <string name="reacted_to">%1$s, \"%3$s\" mesajına %2$s tepkisi verdi</string>
     <string name="reacted_to_noname">\"%2$s\" mesajına %1$s tepkisi verildi</string>
-    <string name="remove_reaction">Tepkiyi kaldır</string>
     <string name="attach_file">Dosya</string>
     <string name="attach_location">Mevcut konum</string>
     <string name="attach_contact">Kişi</string>
