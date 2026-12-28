@@ -1327,7 +1327,10 @@ object Bridge : BridgeListener {
     fun deleteForMe(msgs: List<MessageRow>) {
         for ((key, group) in msgs.groupBy { it.chatId to it.sendFailed }) {
             val (chatId, failed) = key
-            for (m in group) forgetRetry(chatId, m.id)
+            for (m in group) {
+                forgetRetry(chatId, m.id)
+                deletedHere.add(msgKey(chatId, m.id))
+            }
             val runner: java.util.concurrent.Executor = if (failed) retryWorker else protoExecutor(chatId)
             runner.execute {
                 proto(chatId).deleteForMe(chatId, group)
@@ -1566,7 +1569,7 @@ object Bridge : BridgeListener {
         return db.isSelfContact(chatId)
     }
 
-    private val DEFAULT_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
+    val DEFAULT_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 
     fun reactionChoices(msg: MessageRow): List<String> =
         proto(msg.chatId).reactionChoices(msg) ?: DEFAULT_REACTIONS
@@ -2969,14 +2972,17 @@ object Bridge : BridgeListener {
 
     private val missingPlayed = ConcurrentHashMap<String, Boolean>()
     private val missingAsked: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    @Volatile private var lastDropped = ""
+    private val resendDropped: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val deletedHere: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     override fun onMessageRef(chatId: String, msgIds: List<String>, senderId: String, reason: String) = executor.execute {
         if (wiping || senderId.isEmpty() || isNewsletterId(chatId)) return@execute
         val seen = reason == "read" || reason == "played"
         val canAsk = state == "connected" && syncProgress !in 0..99 &&
             historyInFlight?.chatId != chatId && gapRun?.chatId != chatId && chatId !in gapQueue
-        val candidates = msgIds.filter { it.isNotEmpty() && (seen || it !in missingAsked) }
+        val candidates = msgIds.filter {
+            it.isNotEmpty() && msgKey(chatId, it) !in deletedHere && (seen || it !in missingAsked)
+        }
         if (candidates.isEmpty() || (!seen && !canAsk)) return@execute
         val missing = candidates - db.storedIds(chatId, candidates)
         if (reason == "played") missing.forEach { missingPlayed[it] = true }
@@ -2994,18 +3000,18 @@ object Bridge : BridgeListener {
     ) {
         if (wiping) return
         val baseId = baseMessageId(msgId)
-        if (baseId != msgId) {
-            if (baseId == lastDropped) return
-        } else lastDropped = ""
+        if (!isHistory && baseId != msgId && msgKey(chatId, baseId) in resendDropped) return
         val isResend = resendPending.remove(msgId)
         var newestBefore = 0L
-        if (msgId in missingAsked && !db.hasMessage(chatId, msgId)) {
+        var oldRecovered = false
+        if (!isHistory && msgId in missingAsked && !db.hasMessage(chatId, msgId)) {
             val oldest = db.oldestMessage(chatId)?.timeSent
             if (oldest != null && timeSent < oldest) {
-                lastDropped = msgId
+                resendDropped.add(msgKey(chatId, msgId))
                 return
             }
             newestBefore = db.newestTime(chatId)
+            oldRecovered = timeSent <= newestBefore
         }
         val played = missingPlayed[baseId]
         val gapFloor = if (!isHistory && !isNewsletterId(chatId)) db.behindFloor(chatId) else null
@@ -3019,7 +3025,7 @@ object Bridge : BridgeListener {
                 forwarded = isForwarded, latitude = latitude, longitude = longitude,
                 fileName = fileName, duration = durationS,
             ),
-            notify = !isHistory && !isResend && msgType != UNDECRYPTABLE_TYPE && albumParentId(msgId) == null &&
+            notify = !isHistory && !isResend && !oldRecovered && msgType != UNDECRYPTABLE_TYPE && albumParentId(msgId) == null &&
                 db.storedType(chatId, msgId).let { it == null || it == UNDECRYPTABLE_TYPE },
             fetchMedia = !isHistory,
         )

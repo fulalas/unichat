@@ -194,6 +194,7 @@
     <string name="image_show_failed">Impossible d\'afficher cette image</string>
     <string name="reacted_to">%1$s a réagi %2$s à \"%3$s\"</string>
     <string name="reacted_to_noname">A réagi %1$s à \"%2$s\"</string>
+    <string name="remove_reaction">Retirer la réaction</string>
     <string name="attach_file">Fichier</string>
     <string name="attach_location">Position actuelle</string>
     <string name="attach_contact">Contact</string>

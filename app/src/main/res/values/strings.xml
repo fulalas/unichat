@@ -202,6 +202,7 @@
     <string name="image_show_failed">Could not display this picture</string>
     <string name="reacted_to">%1$s reacted %2$s to \"%3$s\"</string>
     <string name="reacted_to_noname">Reacted %1$s to \"%2$s\"</string>
+    <string name="remove_reaction">Remove reaction</string>
     <string name="attach_file">File</string>
     <string name="attach_location">Current location</string>
     <string name="attach_contact">Contact</string>

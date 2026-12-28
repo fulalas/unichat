@@ -194,6 +194,7 @@
     <string name="image_show_failed">Deze afbeelding kon niet worden getoond</string>
     <string name="reacted_to">%1$s reageerde met %2$s op \"%3$s\"</string>
     <string name="reacted_to_noname">Gereageerd met %1$s op \"%2$s\"</string>
+    <string name="remove_reaction">Reactie weghalen</string>
     <string name="attach_file">Bestand</string>
     <string name="attach_location">Huidige locatie</string>
     <string name="attach_contact">Contact</string>

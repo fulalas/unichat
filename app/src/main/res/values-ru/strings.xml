@@ -194,6 +194,7 @@
     <string name="image_show_failed">Не удалось показать это изображение</string>
     <string name="reacted_to">%1$s поставил(а) %2$s на \"%3$s\"</string>
     <string name="reacted_to_noname">Реакция %1$s на \"%2$s\"</string>
+    <string name="remove_reaction">Убрать реакцию</string>
     <string name="attach_file">Файл</string>
     <string name="attach_location">Текущая геопозиция</string>
     <string name="attach_contact">Контакт</string>

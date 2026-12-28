@@ -129,7 +129,7 @@ private const val UNREAD_REACTION_PAGE = 100
             JSONObject().put("@type", "getMessages").put("chat_id", chatIdOf(chatId))
                 .put("message_ids", JSONArray(numeric)), 15_000
         ) ?: return null
-        if (res.optString("@type") == "error") return null
+        if (res.optString("@type") == "error") return if (res.optInt("code") == 400) emptyList() else null
         val msgs = res.optJSONArray("messages") ?: return emptyList()
         return (0 until msgs.length())
             .mapNotNull { i -> msgs.optJSONObject(i)?.let(::parseMessageSafe) }

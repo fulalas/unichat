@@ -2495,8 +2495,9 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
         }
         add(R.string.delete_for_me) { confirmDelete(listOf(msg), everyone = false) }
 
-        var dialog: AlertDialog? = null
-        dialog = showActionDialog(actions, customTitle = reactionBar(msg) { dialog?.dismiss() })
+        lateinit var dialog: AlertDialog
+        dialog = showActionDialog(actions, customTitle = reactionBar(msg) { dialog.dismiss() })
+        dialog.fitWidth()
     }
 
     private fun saveToDownloads(msg: MessageRow) {
@@ -2575,26 +2576,26 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
     }
 
     private fun reactionBar(msg: MessageRow, close: () -> Unit): android.view.View {
-        val pad = (8 * resources.displayMetrics.density).toInt()
+        val pad = reactionPad
         val row = android.widget.LinearLayout(this)
         row.orientation = android.widget.LinearLayout.HORIZONTAL
         row.gravity = android.view.Gravity.CENTER
         row.setPadding(pad, pad * 2, pad, pad)
+        row.minimumHeight = sampleReaction().measuredHeight + pad * 3
         val scroller = android.widget.HorizontalScrollView(this)
         scroller.isFillViewport = true
         scroller.isHorizontalScrollBarEnabled = false
         scroller.addView(row)
         io.execute {
             val self = Bridge.selfIdOf(msg.chatId)
-            val mine = Bridge.reactionsOf(msg).firstOrNull { it.first == self }?.second
+            val reactions = Bridge.reactionsOf(msg)
+            val mine = reactions.firstOrNull { it.first == self }?.second
+            val unknownMine = mine == null && reactions.any { isCountReactor(it.first) }
             val choices = Bridge.reactionChoices(msg).let { if (mine == null || mine in it) it else listOf(mine) + it }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 for (emoji in choices) {
-                    val tv = android.widget.TextView(this)
-                    tv.text = emoji
-                    tv.textSize = 26f
-                    tv.setPadding(pad, pad / 2, pad, pad / 2)
+                    val tv = reactionView(emoji)
                     if (emoji == mine) {
                         tv.background = android.graphics.drawable.GradientDrawable().apply {
                             cornerRadius = pad * 3f
@@ -2607,9 +2608,52 @@ class ChatActivity : BaseActivity(), Bridge.UiListener {
                     }
                     row.addView(tv)
                 }
+                if (unknownMine) {
+                    val clear = reactionView("✕")
+                    clear.contentDescription = getString(R.string.remove_reaction)
+                    clear.setOnClickListener {
+                        Bridge.sendReaction(msg, "")
+                        close()
+                    }
+                    row.addView(clear)
+                }
             }
         }
         return scroller
+    }
+
+    private val reactionPad get() = (8 * resources.displayMetrics.density).toInt()
+
+    private fun sampleReaction(): android.widget.TextView = reactionView(Bridge.DEFAULT_REACTIONS.first()).apply {
+        val any = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
+        measure(any, any)
+    }
+
+    private fun reactionView(emoji: String): android.widget.TextView {
+        val pad = reactionPad
+        val tv = android.widget.TextView(this)
+        tv.text = emoji
+        tv.textSize = 20f
+        tv.setPadding(pad, pad / 2, pad, pad / 2)
+        return tv
+    }
+
+    private fun AlertDialog.fitWidth() {
+        val list = listView ?: return
+        val items = list.adapter ?: return
+        val win = window ?: return
+        val any = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
+        var textW = 0
+        var row: android.view.View? = null
+        for (i in 0 until items.count) {
+            row = items.getView(i, row, list).also { it.measure(any, any) }
+            textW = maxOf(textW, row.measuredWidth)
+        }
+        val barW = sampleReaction().measuredWidth * Bridge.DEFAULT_REACTIONS.size + reactionPad * 2
+        val inset = android.graphics.Rect().also { win.decorView.background?.getPadding(it) }
+        val width = (maxOf(textW + list.paddingLeft + list.paddingRight, barW) + inset.left + inset.right)
+            .coerceAtMost(resources.displayMetrics.widthPixels * 9 / 10)
+        win.setLayout(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     private fun restoreReply() {
