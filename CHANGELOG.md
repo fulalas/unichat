@@ -1,4 +1,73 @@
-# UniChat 0.67.1
+# UniChat 0.90.5 — 2026-12-29
+
+### Added
+
+* **WhatsApp voice calls.** Call one person from the chat's phone button. Incoming calls ring full-screen, also on the lock screen. Mute, speaker, call timer, and a notification to hang up. Bluetooth and wired headsets work, also when connected mid-call, and you can pick where the sound goes. Speaker echo is cancelled. Each call shows as a line in the chat: tap it to call back. Missed calls are notified. Video and group calls ring only on the phone.
+* **Polls** on WhatsApp, Telegram and Signal: create, vote and end them.
+* **Create and manage groups:** members, admins, name, description and photo. Share, reset and join invite links.
+* **Archive and pin chats**, synced with WhatsApp and Telegram. Archived chats stay silent.
+* **Settings screen** with theme, font size, voice message auto-play and notification privacy (hide the sender or the message text).
+* **Voice messages show a waveform**, the one sent by WhatsApp, Telegram and Signal.
+* **Music plays inside the chat** with its file name, length and caption, instead of showing as a file.
+* **Your own stickers:** save, import and send them.
+* **Sync the full history** of every chat on an account. Linking WhatsApp asks for the full history.
+* **WhatsApp fills in messages missed** while offline.
+* **WhatsApp channels:** load older posts, react to them and follow from a link. A Show channels switch is in the main menu.
+* Text formatting: strikethrough, monospace, inline code and code blocks.
+* Signal: mentions, view-once photos and videos, set and remove your profile photo, and a phone call option for the registration code.
+* Telegram: view-once voice notes, animated stickers, "Find me by my number" privacy, and reactions from the chat's allowed set.
+* Remove your profile photo on every service.
+* Tap a sender's name in a group to open their profile, with a Message button.
+* Tap the main title to jump to the next unread chat.
+* Mute, Archive, Pin and Delete in the chat menu; Leave in group info.
+* Cancel a message while it is still sending.
+* Meta AI photo replies on WhatsApp show as images with their caption.
+* Unknown WhatsApp messages show as "Unsupported message", and the phone is asked to send them again.
+* Delete for me syncs with your other WhatsApp and Signal devices.
+
+### Changed
+
+* **Reactions are a row at the top of the message menu.** Tap yours again to remove it. Channel posts get a ✕ to remove your reaction.
+* The message menu is only as wide as its items, and offers Delete for me / for everyone, Select, and Resend for failed messages.
+* Group events (join, leave, add, admin, rename) show as centered gray lines naming who did it. Telegram service messages show real text.
+* Received forwarded messages show "↪ Forwarded".
+* Media is forwarded without uploading it again on WhatsApp, and from Telegram to Telegram.
+* GIFs are sent to WhatsApp as videos.
+* Each chat keeps its reply target after a restart.
+* Tapping an old quote jumps to it even before the oldest saved message.
+* Ending a poll or resetting an invite link asks first.
+* Chats you can't post in are hidden from the forward list.
+* WhatsApp and Signal files keep their caption.
+* Signal edits and deletes are allowed for 24 hours.
+* UniChat is now licensed under AGPL-3.0-or-later.
+
+### Fixed
+
+* **WhatsApp online and "last seen" status shows again.**
+* **Lost WhatsApp messages are recovered:** messages are saved before being confirmed and replayed after a crash, and missing ones named by a reaction, reply or read receipt are fetched from the phone.
+* The same message no longer notifies twice.
+* Links are no longer cut at quotes.
+* Signal documents show the file name, not the caption.
+* WhatsApp music files keep their real extension.
+
+# UniChat 0.72.3 — 2026-12-18
+
+### Added
+
+* **Voice message player bar** shows on top of the chat list and every chat while a voice message plays. It has play/pause, speed, close and progress. Tap the name to open the chat at that message. It stays up while the next voice messages auto-play.
+* **Leave groups and unfollow channels** from the chat list or the chat menu, with an option to also delete the chat and its media. Works on WhatsApp, Telegram and Signal.
+* **The chat list shows the latest reaction** as the preview when nothing newer happened, including your own. Reactions don't move the chat or mark it unread.
+
+### Changed
+
+* Forwarded messages no longer show a "Forwarded" header.
+* Contact and group pictures update as soon as they change.
+
+### Fixed
+
+* Phone book rows no longer show another chat's picture sometimes.
+
+# UniChat 0.67.1 — 2026-11-01
 
 ### Added
 
@@ -24,111 +93,70 @@
 * Deleting and resending failed messages works properly.
 * The download spinner no longer overlaps the cancel icon.
 
-# UniChat 0.62.1
+# UniChat 0.62.1 — 2026-10-02
+
+### Added
+
+* A message deleted by a contact stays in the chat, marked "Deleted", instead of disappearing. The text, the latest edit and any media are kept. Your own deleted messages still disappear. Works on WhatsApp, Telegram and Signal.
+* A WhatsApp message that hasn't arrived yet shows as "Waiting for this message" instead of leaving a gap in the chat. It turns into the real message once it arrives.
 
 ### Changed
 
-* **A message deleted by a contact stays in the chat, marked "Deleted"** instead of disappearing. Works on WhatsApp, Telegram and Signal. The text, the latest edit and any media are kept. Your own deleted messages still disappear.
-
-# UniChat 0.61.20
+* The app is 2.4 MB smaller.
+* Forwarding one message to several chats sends to all of them at once.
+* Jumping to a quoted message is faster in long chats.
+* Signal runs on a newer signalmeow and libsignal.
 
 ### Fixed
 
-* **WhatsApp edits and deletes that come with older messages are no longer dropped**, and a message deleted for everyone can't come back on a later sync.
+* A WhatsApp message that fails to decrypt is no longer lost. UniChat now also asks your own phone for it, like WhatsApp Web does.
+* WhatsApp edits and deletes that come with older messages are no longer dropped, and a message deleted for everyone can't come back on a later sync.
 * An older WhatsApp edit arriving late no longer replaces a newer one.
 * A WhatsApp edit no longer reopens a deleted chat or shows a notification.
 * "Sync all messages" no longer stops early.
 * Chat exports now include edits and deletes.
+* Messages that arrive while you search a chat now show up, and your place in the results is kept.
+* Photos sent together on Telegram stay in the order you sent them, and no longer flicker while sending.
+* Forwarding a photo and a text together keeps their order.
+* Quoting a message you just forwarded works, instead of hanging on "syncing message…".
+* Link preview pictures no longer vanish or reload every time you open a chat. If a picture can't be fetched, the preview shows just the text and tries again later.
+* Sending several files to a Telegram chat no longer holds up a file sent to another chat right after.
+* A forward batch can't get stuck for two minutes if you log out while it's sending.
+* Upgrading from a very old build no longer crashes on start.
 
-# UniChat 0.61.13
-
-### Fixed
-
-* **Messages that arrive while you are searching a chat now show up.** The chat stopped updating as soon as you opened the search box, so you had to close it to see anything new. Your place in the results is kept.
-
-# UniChat 0.61.11
+# UniChat 0.60.0 — 2026-09-13
 
 ### Added
 
-* **A WhatsApp message that hasn't arrived yet shows as "Waiting for this message"** instead of leaving a silent gap in the chat. It turns into the real message as soon as it lands.
-
-### Fixed
-
-* **Photos sent together on Telegram stay where you put them.** Each one jumped to the bottom of the batch as it was confirmed, so the whole group shuffled until the last one finished.
-* **Those photos no longer flicker.** Telegram renames a message twice while sending it, and each rename made the app throw the picture away and read it back from disk.
-* **Forwarding one message to several chats no longer sends them one at a time.** Each copy waited for the previous chat to confirm, even though the chats are unrelated.
-* **A link preview whose picture can't be fetched again shows just the text** instead of leaving an empty space, and picks the picture up on a later try.
+* Files and videos now show as a row with a round download button, the file name and how big it is.
+* While a file downloads, a ring fills around the button and the amount arrived is shown next to the name, like "4.0 MB / 503.2 MB".
+* Tap the button while a file is downloading to stop it.
+* Stopping a download keeps the ring and the amount on screen, so you can see how far it got — and they are still there after you close and reopen the app.
+* WhatsApp and Telegram pictures that have not been downloaded yet now show the small preview the sender sent, instead of an empty grey box.
+* Links you send to WhatsApp and Signal contacts now carry a preview card — title, description and image travel with the message, so the other side sees the same card you see.
 
 ### Changed
 
-* Signal runs on a newer signalmeow and libsignal.
-* **The app is 2.4 MB smaller.** The new Signal library opens two connections it never sends anything over, and they dragged in a pile of code with them; UniChat no longer builds that in.
-
-# UniChat 0.60.7
-
-### Fixed
-
-* **A WhatsApp message that fails to decrypt is no longer lost.** UniChat asked the sender to resend it, and gave up when the sender was already offline — so the message showed up on every other WhatsApp client and never here. It now also asks your own phone for it, like WhatsApp Web does.
-
-# UniChat 0.60.6
+* Videos now look and work like every other file, with the same button, name, size and progress.
+* Stopping a download takes effect straight away instead of hanging for a moment.
+* Signal files show the same ring and numbers as WhatsApp and Telegram ones.
+* A link preview is ready by the time you hit send, and one that fails to load is tried again later instead of being dropped.
 
 ### Fixed
 
-* Upgrading from a very old build no longer crashes on start.
-* Sending several files at once to a Telegram chat no longer holds up a file sent to another chat right after.
-* A forward batch can't get stuck for two minutes when you log out mid-send.
-* Jumping to a quoted message is faster in long chats.
-
-# UniChat 0.60.2
-
-### Fixed
-
-* **Link preview pictures stop reloading every time you open a chat.** They were kept at full size — a 1400-pixel picture for a 780-pixel card — which alone filled the whole picture memory, so each one was thrown away right after being read and had to be read again. They are now shrunk to the size actually shown, and the memory they share is bigger.
-
-# UniChat 0.60.1
-
-### Fixed
-
-* **Link preview pictures no longer vanish with the throwaway cache.** They now live with the app's own files, and a missing picture is fetched again on its own.
-* **Forwarding a photo and a text together keeps the order.** Each message now waits for the server to confirm it before the next goes out, so the photo no longer lands after the text.
-* **Quoting a just-forwarded message works.** A quote kept pointing at the temporary id the message had while it was being sent, and tapping it hung on "syncing message…".
-
-# UniChat 0.60.0
-
-### New
-
-* **Files now look like files.** A round download button with the name and size next to it, instead of a paperclip line of text.
-* Tapping the button downloads, and the ring around it fills up as the file arrives, with the byte count below the name (for example `4.0 MB / 503.2 MB`).
-* Tapping again while it is downloading cancels it.
-* Works the same on all three accounts — Signal reports byte progress now too.
-
-# UniChat 0.59.2
-
-### Fixed
-
-* **Forwarded messages show up in the chat at once and in the order you picked them**, then go out one after the other, and keep their place when the server confirms them.
+* Forwarded messages show up in the chat at once and in the order you picked them, then go out one after the other, and keep their place when the server confirms them.
 * A photo or video that is not on the phone yet is now fetched and forwarded in its place, instead of being left out of the batch.
+* Files and videos received before this version now show their size as well.
+* A Signal file sent without a caption shows its real name instead of just "File".
 
-# UniChat 0.59.1
+# UniChat 0.57.3 — 2026-09-07
 
-### New
-
-* **Links you send to WhatsApp and Signal contacts now carry a preview card** — title, description and image travel with the message, so the other side sees the same card you see.
-
-# UniChat 0.57.3
-
-### New
+### Added
 
 * **Pick several chats at once on the main screen** — long-press to start, drag to pick a range, then mute, unmute or delete them together.
 * **The forward and share list now shows avatars**, each with the ring that says which app the contact belongs to.
 
-### Fixed
-
-* The screen no longer lights up between two voice messages played at the ear, and stays off until you move the phone away.
-* A voice message held at the ear now plays at the speed you chose, and keeps the call volume there.
-* Deleting a message returns the chat to its old place in the list; a chat with no messages left stays where it is.
-
-### Improvements
+### Changed
 
 * The chat list and the message list share the same selection code.
 * Removed duplicated code (QR renderer, avatar loader, presence line, message sort order and more) and deleted dead code.
@@ -136,12 +164,23 @@
 * Chat-list search is debounced, sender names are remembered per message, and a missing index was added for outgoing read receipts.
 * Code comments that don't record a past bug are gone.
 
+### Fixed
+
+* The screen no longer lights up between two voice messages played at the ear, and stays off until you move the phone away.
+* A voice message held at the ear now plays at the speed you chose, and keeps the call volume there.
+* Deleting a message returns the chat to its old place in the list; a chat with no messages left stays where it is.
+
 # UniChat 0.55.7 — 2026-09-03
 
-### New
+### Added
 
 * Telegram reactions that arrived while the app was closed now show up.
 * Deleting a chat now deletes it on the server too (WhatsApp, Telegram, Signal); a chat deleted on another device disappears on UniChat as well.
+
+### Changed
+
+* Unchanged reactions are no longer rewritten.
+* Chat-open refresh moved off the history thread, so scrolling up isn't blocked.
 
 ### Fixed
 
@@ -154,46 +193,21 @@
 * Only your own messages pulled the chat to the bottom; now any new one does.
 * Opening a chat didn't always re-read the newest messages.
 
-### Improvements
-
-* Unchanged reactions are no longer rewritten.
-* Chat-open refresh moved off the history thread, so scrolling up isn't blocked.
-
-# UniChat 0.54.9
-
-Changes since 0.50.9.
-
-### New
-
-* **Telegram reactions that arrived while the app was closed now show up.** UniChat tells Telegram which messages are on screen and fetches unread reactions when a chat reports some.
-* **Deleting a chat now deletes it on the server too**, on WhatsApp, Telegram and Signal — not just on this phone. A chat you delete on another device disappears here as well.
-* **About now has a donation link** for the UniChat project.
-
-### Fixed
-
-* Telegram supergroups and channels could not be deleted; UniChat now leaves them instead.
-* You are warned when a chat was removed here but the other devices could not be told.
-* A voice note that failed to send tried to send again instead of playing.
-* Contact search listed some people twice on Signal.
-* Forwarding several messages sent them in the order you tapped them, not the order they appear in the chat.
-* A message that failed and was retried later lost its original time, and the chat list showed the wrong time with it.
-* An incoming message only pulled the chat to the bottom when it was yours; now any new message does, while a chat you scrolled up in stays put.
-* Opening a chat did not always re-read the newest messages.
-
-### Improvements
-
-* Reactions that did not change are no longer rewritten.
-* The refresh when opening a chat runs off the history thread, so scrolling up is no longer blocked.
-
 # UniChat 0.50.9 — 2026-08-31
 
-### New
+### Added
 
 * **The app speaks 11 more languages**: Portuguese (Brazil), Spanish, Russian, German, Italian, French, Ukrainian, Turkish, Polish, Dutch and Chinese (Simplified). Dates, clock times and counts follow the language you pick.
 * **Signal read receipts**: a message read by the other side now shows the double tick, and a voice note they played is marked as played.
 * **Messages show up the moment you send them**. If the deliver fails, a red exclamation mark in the corner of the message will appear, and the app will keep retrying on its own ten times. Tap the exclamation mark to manually retry.
 * **Reading a Signal chat on another device now marks it as read in UniChat too**.
 * **Chats open at the first unread message**, instead of at the very bottom.
+
+### Changed
+
+* Opening a chat with a lot of unread messages is no longer slow.
+* Signal read receipts are sent in batches instead of one call per message.
+* The app ships only the languages it supports, instead of the ~70 that came bundled with Android's UI library.
 
 ### Fixed
 
@@ -218,15 +232,7 @@ Changes since 0.50.9.
 * Shared files are sent with the right file type.
 * Several crashes from work running on the wrong thread.
 
-### Improvements
-
-* Opening a chat with a lot of unread messages is no longer slow.
-* Signal read receipts are sent in batches instead of one call per message.
-* The app ships only the languages it supports, instead of the ~70 that came bundled with Android's UI library.
-
 # UniChat 0.46.16 — 2026-08-28
-
-First UniChat release
 
 Free lightweight native Android client for Telegram, Signal and WhatsApp. Link one account or all three: their chats share one list, one local database and the same screens, with a different accent color for each.
 
