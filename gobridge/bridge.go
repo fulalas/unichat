@@ -2112,7 +2112,8 @@ func subscribePresence(connId int, userId string) {
 	if err != nil || (userJid.Server != types.DefaultUserServer && userJid.Server != types.HiddenUserServer) {
 		return
 	}
-	if err := c.getClient().SubscribePresence(context.TODO(), userJid); err != nil {
+	ctx := context.TODO()
+	if err := c.getClient().SubscribePresence(ctx, lidForPN(ctx, c, userJid)); err != nil {
 		c.log(LogWarning, fmt.Sprintf("subscribe presence error %v", err))
 	}
 }
@@ -2167,9 +2168,9 @@ func mutedChats(connId int, chatIds []string) []string {
 	return muted
 }
 
-func appStateTarget(ctx context.Context, c *conn, jid types.JID) types.JID {
-	if jid.Server == types.DefaultUserServer {
-		if lid, _ := c.getClient().Store.LIDs.GetLIDForPN(ctx, jid); !lid.IsEmpty() {
+func lidForPN(ctx context.Context, c *conn, jid types.JID) types.JID {
+	if client := c.getClient(); client != nil && jid.Server == types.DefaultUserServer {
+		if lid, _ := client.Store.LIDs.GetLIDForPN(ctx, jid); !lid.IsEmpty() {
 			return lid
 		}
 	}
@@ -2186,7 +2187,7 @@ func sendChatAppState(connId int, chatId string, label string, build func(target
 		return false
 	}
 	ctx := context.TODO()
-	if err := c.getClient().SendAppState(ctx, build(appStateTarget(ctx, c, jid))); err != nil {
+	if err := c.getClient().SendAppState(ctx, build(lidForPN(ctx, c, jid))); err != nil {
 		c.log(LogWarning, fmt.Sprintf("%s error %v", label, err))
 		return false
 	}
